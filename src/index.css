@@ -1,0 +1,160 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-sans: 'DM Sans', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', monospace;
+    --ondes-canvas-bg: #f4f7f6;
+    --ondes-canvas-dot: rgba(15, 118, 110, 0.08);
+    --ondes-canvas-dark-bg: #090e10;
+    --ondes-canvas-dark-dot: rgba(20, 184, 166, 0.09);
+  }
+
+  /* Premium Theme: Océan Azur */
+  :root[data-ondes-theme="ocean"] {
+    --color-teal-50: #f0f9ff;
+    --color-teal-100: #e0f2fe;
+    --color-teal-200: #bae6fd;
+    --color-teal-300: #7dd3fc;
+    --color-teal-400: #38bdf8;
+    --color-teal-500: #0ea5e9;
+    --color-teal-600: #0284c7;
+    --color-teal-700: #0369a1;
+    --color-teal-800: #075985;
+    --color-teal-900: #0c4a6e;
+    --color-teal-950: #082f49;
+    --ondes-canvas-bg: #f2f7fb;
+    --ondes-canvas-dot: rgba(3, 105, 161, 0.09);
+    --ondes-canvas-dark-bg: #070d14;
+    --ondes-canvas-dark-dot: rgba(56, 189, 248, 0.1);
+  }
+
+  /* Premium Theme: Indigo Royal */
+  :root[data-ondes-theme="royal"] {
+    --color-teal-50: #eef2ff;
+    --color-teal-100: #e0e7ff;
+    --color-teal-200: #c7d2fe;
+    --color-teal-300: #a5b4fc;
+    --color-teal-400: #818cf8;
+    --color-teal-500: #6366f1;
+    --color-teal-600: #4f46e5;
+    --color-teal-700: #4338ca;
+    --color-teal-800: #3730a3;
+    --color-teal-900: #312e81;
+    --color-teal-950: #1e1b4b;
+    --ondes-canvas-bg: #f4f5fb;
+    --ondes-canvas-dot: rgba(67, 56, 202, 0.09);
+    --ondes-canvas-dark-bg: #090a14;
+    --ondes-canvas-dark-dot: rgba(129, 140, 248, 0.1);
+  }
+
+  /* Premium Theme: Ambre Doré */
+  :root[data-ondes-theme="amber"] {
+    --color-teal-50: #fffbeb;
+    --color-teal-100: #fef3c7;
+    --color-teal-200: #fde68a;
+    --color-teal-300: #fcd34d;
+    --color-teal-400: #fbbf24;
+    --color-teal-500: #f59e0b;
+    --color-teal-600: #d97706;
+    --color-teal-700: #b45309;
+    --color-teal-800: #92400e;
+    --color-teal-900: #78350f;
+    --color-teal-950: #451a03;
+    --ondes-canvas-bg: #faf7f2;
+    --ondes-canvas-dot: rgba(180, 83, 9, 0.09);
+    --ondes-canvas-dark-bg: #110d08;
+    --ondes-canvas-dark-dot: rgba(251, 191, 36, 0.09);
+  }
+
+  /* Premium Theme: Corail Rubis */
+  :root[data-ondes-theme="rose"] {
+    --color-teal-50: #fff1f2;
+    --color-teal-100: #ffe4e6;
+    --color-teal-200: #fecdd3;
+    --color-teal-300: #fda4af;
+    --color-teal-400: #fb7185;
+    --color-teal-500: #f43f5e;
+    --color-teal-600: #e11d48;
+    --color-teal-700: #be123c;
+    --color-teal-800: #9f1239;
+    --color-teal-900: #881337;
+    --color-teal-950: #4c0519;
+    --ondes-canvas-bg: #fbf4f6;
+    --ondes-canvas-dot: rgba(190, 18, 60, 0.08);
+    --ondes-canvas-dark-bg: #12090d;
+    --ondes-canvas-dark-dot: rgba(251, 113, 133, 0.09);
+  }
+
+  /* Premium Theme: Graphite Minimal */
+  :root[data-ondes-theme="graphite"] {
+    --color-teal-50: #f8fafc;
+    --color-teal-100: #f1f5f9;
+    --color-teal-200: #e2e8f0;
+    --color-teal-300: #cbd5e1;
+    --color-teal-400: #cbd5e1;
+    --color-teal-500: #64748b;
+    --color-teal-600: #475569;
+    --color-teal-700: #334155;
+    --color-teal-800: #1e293b;
+    --color-teal-900: #0f172a;
+    --color-teal-950: #1e293b;
+    --ondes-canvas-bg: #f6f7f9;
+    --ondes-canvas-dot: rgba(51, 65, 85, 0.09);
+    --ondes-canvas-dark-bg: #080a0e;
+    --ondes-canvas-dark-dot: rgba(203, 213, 225, 0.08);
+  }
+
+  html, body {
+    font-family: var(--font-sans);
+    overscroll-behavior-y: none;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.ondes-canvas-bg {
+  background-color: var(--ondes-canvas-bg);
+  background-image: radial-gradient(var(--ondes-canvas-dot) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.dark .ondes-canvas-bg {
+  background-color: var(--ondes-canvas-dark-bg);
+  background-image: radial-gradient(var(--ondes-canvas-dark-dot) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

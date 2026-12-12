@@ -1,0 +1,11 @@
+{
+  "name": "Ondes — Messagerie sans internet",
+  "description": "Application de messagerie hors ligne permettant d'envoyer des messages par capsule QR optique, P2P local WebRTC et file d'attente différée.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

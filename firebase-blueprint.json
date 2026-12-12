@@ -1,0 +1,446 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Compte utilisateur Ondes lié à une authentification Firebase (Google, e-mail ou téléphone).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Identifiant unique Firebase Auth (UID).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ondesCode": {
+          "type": "string",
+          "description": "Identifiant unique Ondes de l'utilisateur (ex: OND-8K3M).",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^OND-[A-Z0-9\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nom unique affiché dans Ondes.",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "syncKey": {
+          "type": "string",
+          "description": "Clé de synchronisation multi-appareils Ondes.",
+          "minLength": 8,
+          "maxLength": 32
+        },
+        "authProvider": {
+          "type": "string",
+          "description": "Fournisseur utilisé pour la connexion.",
+          "enum": ["google", "email", "phone"]
+        },
+        "isPremium": {
+          "type": "boolean",
+          "description": "Indique si le compte dispose du statut Ondes Premium certifié."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de création."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de mise à jour."
+        }
+      },
+      "required": [
+        "uid",
+        "ondesCode",
+        "displayName",
+        "syncKey",
+        "authProvider",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Coordonnées personnelles isolées (e-mail, téléphone) accessibles uniquement par le propriétaire.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Identifiant unique Firebase Auth (UID).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Adresse e-mail vérifiée ou associée.",
+          "maxLength": 160
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Numéro de téléphone vérifié au format E.164.",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de mise à jour."
+        }
+      },
+      "required": ["uid", "email", "phoneNumber", "updatedAt"]
+    },
+    "UserCloudBackup": {
+      "title": "UserCloudBackup",
+      "description": "Sauvegarde cloud chiffrée/structurée des contacts et messages récents d'un compte Ondes.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Identifiant unique Firebase Auth (UID).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "contacts": {
+          "type": "array",
+          "description": "Liste bornée des contacts sauvegardés (max 150)."
+        },
+        "messages": {
+          "type": "array",
+          "description": "Liste bornée des messages récents sauvegardés (max 200)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de dernière sauvegarde."
+        }
+      },
+      "required": ["uid", "contacts", "messages", "updatedAt"]
+    },
+    "OwnerStatsSummary": {
+      "title": "OwnerStatsSummary",
+      "description": "Registre persistant réservé au propriétaire (uniquement empreintes anonymisées et compteur monotone, aucune donnée personnelle).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Identifiant unique Firebase Auth (UID) du propriétaire.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nonGoogleHashes": {
+          "type": "array",
+          "description": "Liste bornée d'empreintes SHA-256 tronquées (max 500) des comptes non-Google comptabilisés."
+        },
+        "highWaterTotal": {
+          "type": "integer",
+          "description": "Plancher monotone du nombre total d'utilisateurs inscrits observés."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de dernière mise à jour."
+        }
+      },
+      "required": ["uid", "nonGoogleHashes", "highWaterTotal", "updatedAt"]
+    },
+    "OwnerStatsCalibration": {
+      "title": "OwnerStatsCalibration",
+      "description": "Référence de calibration propriétaire pour conserver l'historique Firebase Auth (Anonyme + Google) et compter immédiatement chaque nouvelle inscription.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Identifiant unique Firebase Auth (UID) du propriétaire.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "calibratedTotal": {
+          "type": "integer",
+          "description": "Total de référence (Anonyme + Google) calibré pour le propriétaire."
+        },
+        "baselineFirestoreTotal": {
+          "type": "integer",
+          "description": "Nombre de documents Firestore observés au moment de la calibration."
+        },
+        "baselineGoogleCount": {
+          "type": "integer",
+          "description": "Nombre de comptes Google observés au moment de la calibration."
+        },
+        "baselineAnonCount": {
+          "type": "integer",
+          "description": "Nombre de comptes anonymes observés au moment de la calibration."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de dernière mise à jour."
+        }
+      },
+      "required": [
+        "uid",
+        "calibratedTotal",
+        "baselineFirestoreTotal",
+        "baselineGoogleCount",
+        "baselineAnonCount",
+        "updatedAt"
+      ]
+    },
+    "RegisteredAccountMarker": {
+      "title": "RegisteredAccountMarker",
+      "description": "Marqueur anonyme d'inscription non-Google (téléphone, e-mail ou local) persisté en temps réel dans Firestore sans aucune donnée personnelle.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Identifiant Firebase Auth temporaire/anonyme du client créateur.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "regHash": {
+          "type": "string",
+          "description": "Empreinte SHA-256 tronquée (16 caractères hex) du code Ondes pour déduplication sans PII.",
+          "minLength": 16,
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "authProvider": {
+          "type": "string",
+          "description": "Méthode d'inscription Ondes utilisée.",
+          "enum": ["phone", "email", "local"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de création."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de mise à jour."
+        }
+      },
+      "required": ["uid", "regHash", "authProvider", "createdAt", "updatedAt"]
+    },
+    "PushSubscriptionEntry": {
+      "title": "PushSubscriptionEntry",
+      "description": "Abonnement Web Push persistant d'un appareil Ondes pour recevoir les notifications système même après redéploiement.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Identifiant Firebase Auth (UID) du client propriétaire de cet abonnement.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ondesCode": {
+          "type": "string",
+          "description": "Identifiant Ondes associé à cet appareil.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^OND-[A-Z0-9\\-]+$"
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "URL HTTPS du service Web Push du navigateur.",
+          "minLength": 12,
+          "maxLength": 1000,
+          "pattern": "^https://.+"
+        },
+        "p256dh": {
+          "type": "string",
+          "description": "Clé publique client P-256 pour le chiffrement Web Push.",
+          "minLength": 16,
+          "maxLength": 256
+        },
+        "auth": {
+          "type": "string",
+          "description": "Secret d'authentification Web Push côté client.",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de mise à jour."
+        }
+      },
+      "required": ["uid", "ondesCode", "endpoint", "p256dh", "auth", "updatedAt"]
+    },
+    "UrgentAnnouncement": {
+      "title": "UrgentAnnouncement",
+      "description": "Annonce urgente diffusée par le propriétaire à tous les utilisateurs Ondes.",
+      "type": "object",
+      "properties": {
+        "announcementId": {
+          "type": "string",
+          "description": "Identifiant unique de l'annonce urgente.",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sentByUid": {
+          "type": "string",
+          "description": "UID Firebase du propriétaire ayant émis l'annonce.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Titre court de la notification urgente.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "message": {
+          "type": "string",
+          "description": "Message d'action demandé aux utilisateurs.",
+          "minLength": 1,
+          "maxLength": 280
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "description": "Horodatage d'émission en millisecondes."
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "description": "Horodatage d'expiration en millisecondes."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de publication."
+        }
+      },
+      "required": [
+        "announcementId",
+        "sentByUid",
+        "title",
+        "message",
+        "createdAtMs",
+        "expiresAtMs",
+        "updatedAt"
+      ]
+    },
+    "RencontreProfile": {
+      "title": "RencontreProfile",
+      "description": "Carte publique non sensible d'un utilisateur Ondes pour l'espace Ondes Rencontre (sans e-mail, téléphone ni syncKey).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID Firebase Auth associé au profil.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ondesCode": {
+          "type": "string",
+          "description": "Code Ondes public du membre.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^OND-[A-Z0-9\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nom public affiché dans Ondes Rencontre.",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "bio": {
+          "type": "string",
+          "description": "Courte biographie publique.",
+          "maxLength": 140
+        },
+        "city": {
+          "type": "string",
+          "description": "Ville affichée dans Ondes Rencontre.",
+          "maxLength": 48
+        },
+        "mood": {
+          "type": "string",
+          "description": "Humeur du jour publique.",
+          "maxLength": 60
+        },
+        "interests": {
+          "type": "array",
+          "description": "Liste bornée des centres d'intérêt (max 5)."
+        },
+        "isPremium": {
+          "type": "boolean",
+          "description": "Badge certifié public."
+        },
+        "rencontreVisible": {
+          "type": "boolean",
+          "description": "Autorise l'affichage du profil dans Ondes Rencontre."
+        },
+        "avatarData": {
+          "type": "string",
+          "description": "Avatar photo compressé en Data URL JPEG (optionnel, <= 24 Ko).",
+          "maxLength": 24000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de dernière mise à jour."
+        }
+      },
+      "required": [
+        "uid",
+        "ondesCode",
+        "displayName",
+        "bio",
+        "city",
+        "mood",
+        "interests",
+        "isPremium",
+        "rencontreVisible",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Profil de liaison Ondes du propriétaire authentifié."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Informations personnelles isolées (e-mail, numéro de téléphone) du propriétaire."
+    },
+    "/users/{userId}/backup/{docId}": {
+      "schema": { "$ref": "#/entities/UserCloudBackup" },
+      "description": "Sauvegarde cloud des contacts et messages récents du propriétaire."
+    },
+    "/users/{userId}/owner_stats/{docId}": {
+      "schema": { "$ref": "#/entities/OwnerStatsSummary" },
+      "description": "Compteur persistant réservé strictement au propriétaire vérifié."
+    },
+    "/users/{userId}/owner_calibration/{docId}": {
+      "schema": { "$ref": "#/entities/OwnerStatsCalibration" },
+      "description": "Calibration persistante du compteur propriétaire pour refléter Firebase Auth sans régression."
+    },
+    "/registered_accounts/{userId}": {
+      "schema": { "$ref": "#/entities/RegisteredAccountMarker" },
+      "description": "Marqueur anonyme persistant pour compter immédiatement chaque inscription par téléphone, e-mail ou locale."
+    },
+    "/push_subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/PushSubscriptionEntry" },
+      "description": "Abonnement Web Push persistant par session utilisateur pour les notifications urgentes et en arrière-plan."
+    },
+    "/announcements/{docId}": {
+      "schema": { "$ref": "#/entities/UrgentAnnouncement" },
+      "description": "Annonce urgente active publiée uniquement par le propriétaire."
+    },
+    "/rencontre_profiles/{ondesCode}": {
+      "schema": { "$ref": "#/entities/RencontreProfile" },
+      "description": "Annuaire public non sensible des profils Ondes visibles dans Rencontre."
+    }
+  }
+}

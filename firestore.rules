@@ -1,0 +1,539 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Filet de sécurité global : refus par défaut
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedAuth() {
+      return isSignedIn() && (
+        ('email_verified' in request.auth.token && request.auth.token.email_verified == true) ||
+        ('firebase' in request.auth.token && 'sign_in_provider' in request.auth.token.firebase && request.auth.token.firebase.sign_in_provider == 'phone')
+      );
+    }
+
+    function isOwnerAdmin() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email == 'lyssarcey@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'ondesCode',
+          'displayName',
+          'syncKey',
+          'authProvider',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'ondesCode',
+          'displayName',
+          'syncKey',
+          'authProvider',
+          'isPremium',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == userId &&
+        data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.ondesCode is string && data.ondesCode.size() >= 4 && data.ondesCode.size() <= 24 &&
+        data.ondesCode.matches('^OND-[A-Z0-9\\-]+$') &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 64 &&
+        data.syncKey is string && data.syncKey.size() >= 8 && data.syncKey.size() <= 32 &&
+        data.authProvider in ['google', 'email', 'phone'] &&
+        (!('isPremium' in data) || data.isPremium is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'phoneNumber', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phoneNumber', 'updatedAt']) &&
+        data.uid is string && data.uid == request.auth.uid && data.uid == userId &&
+        data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() <= 160 &&
+        data.phoneNumber is string && data.phoneNumber.size() <= 32 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserBackup(data, userId) {
+      return data.keys().hasAll(['uid', 'contacts', 'messages', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'contacts', 'messages', 'updatedAt']) &&
+        data.uid is string && data.uid == request.auth.uid && data.uid == userId &&
+        data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.contacts is list && data.contacts.size() <= 150 &&
+        (data.contacts.size() == 0 || data.contacts[0] is map) &&
+        data.messages is list && data.messages.size() <= 200 &&
+        (data.messages.size() == 0 || data.messages[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOwnerStatsSummary(data, userId) {
+      return data.keys().hasAll(['uid', 'nonGoogleHashes', 'highWaterTotal', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'nonGoogleHashes', 'highWaterTotal', 'updatedAt']) &&
+        data.uid is string && data.uid == request.auth.uid && data.uid == userId &&
+        data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.nonGoogleHashes is list && data.nonGoogleHashes.size() <= 500 &&
+        (data.nonGoogleHashes.size() == 0 || data.nonGoogleHashes[0] is string) &&
+        data.highWaterTotal is int && data.highWaterTotal >= 0 && data.highWaterTotal <= 1000000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOwnerStatsCalibration(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'calibratedTotal',
+          'baselineFirestoreTotal',
+          'baselineGoogleCount',
+          'baselineAnonCount',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'calibratedTotal',
+          'baselineFirestoreTotal',
+          'baselineGoogleCount',
+          'baselineAnonCount',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == request.auth.uid && data.uid == userId &&
+        data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.calibratedTotal is int && data.calibratedTotal >= 0 && data.calibratedTotal <= 1000000 &&
+        data.baselineFirestoreTotal is int && data.baselineFirestoreTotal >= 0 && data.baselineFirestoreTotal <= 1000000 &&
+        data.baselineGoogleCount is int && data.baselineGoogleCount >= 0 && data.baselineGoogleCount <= 1000000 &&
+        data.baselineAnonCount is int && data.baselineAnonCount >= 0 && data.baselineAnonCount <= 1000000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRegisteredAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'regHash', 'authProvider', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'regHash', 'authProvider', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == request.auth.uid && data.uid == userId &&
+        data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.regHash is string && data.regHash.size() == 16 &&
+        data.regHash.matches('^[a-f0-9]{16}$') &&
+        data.authProvider in ['phone', 'email', 'local'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPushSubscription(data, userId) {
+      return data.keys().hasAll(['uid', 'ondesCode', 'endpoint', 'p256dh', 'auth', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'ondesCode', 'endpoint', 'p256dh', 'auth', 'updatedAt']) &&
+        data.uid is string && data.uid == request.auth.uid && data.uid == userId &&
+        data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.ondesCode is string && data.ondesCode.size() >= 4 && data.ondesCode.size() <= 24 &&
+        data.ondesCode.matches('^OND-[A-Z0-9\\-]+$') &&
+        data.endpoint is string && data.endpoint.size() >= 12 && data.endpoint.size() <= 1000 &&
+        data.endpoint.matches('^https://.+') &&
+        data.p256dh is string && data.p256dh.size() >= 16 && data.p256dh.size() <= 256 &&
+        data.auth is string && data.auth.size() >= 8 && data.auth.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUrgentAnnouncement(data) {
+      return data.keys().hasAll(['announcementId', 'sentByUid', 'title', 'message', 'createdAtMs', 'expiresAtMs', 'updatedAt']) &&
+        data.keys().hasOnly(['announcementId', 'sentByUid', 'title', 'message', 'createdAtMs', 'expiresAtMs', 'updatedAt']) &&
+        data.announcementId is string && data.announcementId.size() >= 8 && data.announcementId.size() <= 64 &&
+        data.announcementId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.sentByUid is string && data.sentByUid == request.auth.uid &&
+        data.sentByUid.size() >= 1 && data.sentByUid.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 280 &&
+        data.createdAtMs is int && data.createdAtMs >= 0 &&
+        data.expiresAtMs is int && data.expiresAtMs >= data.createdAtMs &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRencontreProfile(data, profileId) {
+      return data.keys().hasAll([
+          'uid',
+          'ondesCode',
+          'displayName',
+          'bio',
+          'city',
+          'mood',
+          'interests',
+          'isPremium',
+          'rencontreVisible',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'ondesCode',
+          'displayName',
+          'bio',
+          'city',
+          'mood',
+          'interests',
+          'isPremium',
+          'rencontreVisible',
+          'avatarData',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ondesCode is string && data.ondesCode == profileId &&
+        data.ondesCode.size() >= 4 && data.ondesCode.size() <= 24 &&
+        data.ondesCode.matches('^OND-[A-Z0-9\\-]+$') &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 64 &&
+        data.bio is string && data.bio.size() <= 140 &&
+        data.city is string && data.city.size() <= 48 &&
+        data.mood is string && data.mood.size() <= 60 &&
+        data.interests is list && data.interests.size() <= 5 &&
+        (data.interests.size() == 0 || (data.interests[0] is string && data.interests[0].size() <= 24)) &&
+        data.isPremium is bool &&
+        data.rencontreVisible is bool &&
+        (!('avatarData' in data) || (data.avatarData is string && data.avatarData.size() <= 24000)) &&
+        data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwnerAdmin();
+
+      allow create: if isOwner(userId) &&
+        isVerifiedAuth() &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isOwner(userId) &&
+            isVerifiedAuth() &&
+            incoming().uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ondesCode',
+              'displayName',
+              'syncKey',
+              'authProvider',
+              'isPremium',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            isOwnerAdmin() &&
+            ('isPremium' in incoming()) &&
+            incoming().isPremium is bool &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isPremium',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isOwner(userId) && isVerifiedAuth() && isValidId(userId);
+
+      match /private/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'contact';
+        allow list: if false;
+
+        allow create: if isOwner(userId) &&
+          isVerifiedAuth() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'contact' &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          (
+            exists(/databases/$(database)/documents/users/$(userId)) ||
+            existsAfter(/databases/$(database)/documents/users/$(userId))
+          );
+
+        allow update: if isOwner(userId) &&
+          isVerifiedAuth() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'contact' &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'phoneNumber',
+            'updatedAt'
+          ]) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isOwner(userId) &&
+          isVerifiedAuth() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'contact';
+      }
+
+      match /backup/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'state';
+        allow list: if false;
+
+        allow create: if isOwner(userId) &&
+          isVerifiedAuth() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'state' &&
+          isValidUserBackup(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId) &&
+          isVerifiedAuth() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'state' &&
+          isValidUserBackup(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'contacts',
+            'messages',
+            'updatedAt'
+          ]) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isOwner(userId) &&
+          isVerifiedAuth() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'state';
+      }
+
+      match /owner_stats/{docId} {
+        allow get: if isOwner(userId) && isOwnerAdmin() && isValidId(userId) && isValidId(docId) && docId == 'summary';
+        allow list: if false;
+
+        allow create: if isOwner(userId) &&
+          isOwnerAdmin() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'summary' &&
+          isValidOwnerStatsSummary(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId) &&
+          isOwnerAdmin() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'summary' &&
+          isValidOwnerStatsSummary(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().highWaterTotal >= existing().highWaterTotal &&
+          incoming().nonGoogleHashes.size() >= existing().nonGoogleHashes.size() &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'nonGoogleHashes',
+            'highWaterTotal',
+            'updatedAt'
+          ]) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isOwner(userId) &&
+          isOwnerAdmin() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'summary';
+      }
+
+      match /owner_calibration/{docId} {
+        allow get: if isOwner(userId) && isOwnerAdmin() && isValidId(userId) && isValidId(docId) && docId == 'current';
+        allow list: if false;
+
+        allow create: if isOwner(userId) &&
+          isOwnerAdmin() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'current' &&
+          isValidOwnerStatsCalibration(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId) &&
+          isOwnerAdmin() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'current' &&
+          isValidOwnerStatsCalibration(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'calibratedTotal',
+            'baselineFirestoreTotal',
+            'baselineGoogleCount',
+            'baselineAnonCount',
+            'updatedAt'
+          ]) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isOwner(userId) &&
+          isOwnerAdmin() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'current';
+      }
+    }
+
+    match /registered_accounts/{userId} {
+      allow get: if (isOwnerAdmin() || isOwner(userId)) && isValidId(userId);
+      allow list: if isOwnerAdmin();
+
+      allow create: if isOwner(userId) &&
+        isSignedIn() &&
+        isValidId(userId) &&
+        isValidRegisteredAccount(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isSignedIn() &&
+        isValidId(userId) &&
+        isValidRegisteredAccount(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'regHash',
+          'authProvider',
+          'updatedAt'
+        ]);
+
+      allow delete: if (isOwnerAdmin() || isOwner(userId)) && isValidId(userId);
+    }
+
+    match /push_subscriptions/{userId} {
+      allow get: if (isOwnerAdmin() || isOwner(userId)) && isValidId(userId);
+      allow list: if isOwnerAdmin();
+
+      allow create: if isOwner(userId) &&
+        isSignedIn() &&
+        isValidId(userId) &&
+        isValidPushSubscription(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isSignedIn() &&
+        isValidId(userId) &&
+        isValidPushSubscription(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'ondesCode',
+          'endpoint',
+          'p256dh',
+          'auth',
+          'updatedAt'
+        ]);
+
+      allow delete: if (isOwnerAdmin() || isOwner(userId)) && isValidId(userId);
+    }
+
+    match /announcements/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && docId == 'urgent';
+      allow list: if false;
+
+      allow create: if isOwnerAdmin() &&
+        isValidId(docId) &&
+        docId == 'urgent' &&
+        isValidUrgentAnnouncement(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwnerAdmin() &&
+        isValidId(docId) &&
+        docId == 'urgent' &&
+        isValidUrgentAnnouncement(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'announcementId',
+          'sentByUid',
+          'title',
+          'message',
+          'createdAtMs',
+          'expiresAtMs',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwnerAdmin() && isValidId(docId) && docId == 'urgent';
+    }
+
+    match /rencontre_profiles/{ondesCode} {
+      allow get: if isSignedIn() && isValidId(ondesCode) && (
+        resource == null ||
+        existing().rencontreVisible == true ||
+        existing().uid == request.auth.uid ||
+        isOwnerAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.rencontreVisible == true ||
+        isOwnerAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(ondesCode) &&
+        isValidRencontreProfile(incoming(), ondesCode) &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().uid == request.auth.uid ||
+          isOwnerAdmin()
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(ondesCode) &&
+        isValidRencontreProfile(incoming(), ondesCode) &&
+        incoming().uid == existing().uid &&
+        incoming().ondesCode == existing().ondesCode &&
+        incoming().updatedAt == request.time &&
+        (existing().uid == request.auth.uid || isOwnerAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'bio',
+          'city',
+          'mood',
+          'interests',
+          'isPremium',
+          'rencontreVisible',
+          'avatarData',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() &&
+        isValidId(ondesCode) &&
+        (existing().uid == request.auth.uid || isOwnerAdmin());
+    }
+  }
+}

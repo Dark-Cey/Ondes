@@ -65,6 +65,10 @@ interface RencontreViewProps {
   ) => Promise<{ ok: boolean; error?: string }>;
   onFetchCloudUsers?: () => Promise<RencontreUserItem[]>;
   onNotify?: (msg: string) => void;
+  isOwnerAccount?: boolean;
+  onOwnerRemoveFromRencontre?: (
+    targetUser: RencontreUserItem
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 type QuickFilter = 'all' | 'online' | 'same_city' | 'certified';
@@ -167,6 +171,8 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
   onUpdateRencontreProfile,
   onFetchCloudUsers,
   onNotify,
+  isOwnerAccount = false,
+  onOwnerRemoveFromRencontre,
 }) => {
   const [subTab, setSubTab] = useState<'discover' | 'invitations'>('discover');
   const [search, setSearch] = useState('');
@@ -1782,6 +1788,38 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
                 <Ban className="h-3.5 w-3.5" />
                 <span>Bloquer cet utilisateur</span>
               </button>
+              {isOwnerAccount && onOwnerRemoveFromRencontre && (
+                <button
+                  type="button"
+                  disabled={busyKey === `owner-remove-${previewUser.code.toUpperCase()}`}
+                  onClick={async () => {
+                    const target = previewUser;
+                    const codeUpper = target.code.toUpperCase();
+                    setBusyKey(`owner-remove-${codeUpper}`);
+                    try {
+                      const res = await onOwnerRemoveFromRencontre(target);
+                      if (res.ok) {
+                        setUsers((prev) =>
+                          prev.filter((u) => u.code.toUpperCase() !== codeUpper)
+                        );
+                        setPreviewUser(null);
+                      } else if (res.error) {
+                        onNotify?.(res.error);
+                      }
+                    } finally {
+                      setBusyKey(null);
+                    }
+                  }}
+                  className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>
+                    {busyKey === `owner-remove-${previewUser.code.toUpperCase()}`
+                      ? 'Suppression…'
+                      : 'Retirer ce doublon de Rencontre'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -2607,6 +2607,43 @@ export async function syncRencontreProfileToCloud(
   }
 
   cacheRencontreSig();
+
+  if (!liveAfterGet.isAnonymous && !isFirestoreWritePaused()) {
+    const dedupCacheKey = `ondes_rencontre_dedup_v1_${liveAfterGet.uid}_${upperCode}`;
+    let alreadyDeduped = false;
+    try {
+      alreadyDeduped = localStorage.getItem(dedupCacheKey) === '1';
+    } catch {
+      // ignore storage restriction
+    }
+    if (!alreadyDeduped) {
+      try {
+        const sameUidSnap = await getDocs(
+          query(
+            collection(db, 'rencontre_profiles'),
+            where('uid', '==', liveAfterGet.uid),
+            where('rencontreVisible', '==', true),
+            limit(10)
+          )
+        );
+        for (const staleDoc of sameUidSnap.docs) {
+          if (staleDoc.id.trim().toUpperCase() !== upperCode) {
+            await deleteDoc(doc(db, 'rencontre_profiles', staleDoc.id));
+          }
+        }
+        try {
+          localStorage.setItem(dedupCacheKey, '1');
+        } catch {
+          // ignore storage restriction
+        }
+      } catch (err) {
+        if (isQuotaExhaustedError(err)) {
+          markFirestoreQuotaExhausted();
+        }
+      }
+    }
+  }
+
   return true;
 }
 
@@ -3074,3 +3111,60 @@ export async function setCloudCertificationByOndesCode(
 
   return { updatedUsers, updatedRencontre };
 }
+
+export async function hideOwnerRencontreDuplicateInCloud(
+  ownerUser: User,
+  rawCode: string,
+  fallbackName?: string
+): Promise<boolean> {
+  await auth.authStateReady();
+  const cleanCode = normalizeOwnerOndesCodeInput(rawCode);
+  if (
+    !cleanCode ||
+    !isVerifiedOwnerUser(ownerUser) ||
+    !isLiveVerifiedOwnerSession(ownerUser) ||
+    isFirestoreWritePaused()
+  ) {
+    return false;
+  }
+
+  const rencontrePath = `rencontre_profiles/${cleanCode}`;
+  const renRef = doc(db, 'rencontre_profiles', cleanCode);
+  try {
+    const renSnap = await getDoc(renRef);
+    if (!isLiveVerifiedOwnerSession(ownerUser) || isFirestoreWritePaused()) {
+      return false;
+    }
+    if (renSnap.exists()) {
+      await updateDoc(renRef, {
+        rencontreVisible: false,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(renRef, {
+        uid: ownerUser.uid,
+        ondesCode: cleanCode,
+        displayName: sanitizeDisplayName(fallbackName ?? '', cleanCode),
+        bio: '',
+        city: '',
+        mood: '',
+        interests: [],
+        isPremium: false,
+        rencontreVisible: false,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (error) {
+    if (isQuotaExhaustedError(error)) {
+      markFirestoreQuotaExhausted();
+      return false;
+    }
+    try {
+      handleFirestoreError(error, OperationType.WRITE, rencontrePath);
+    } catch {
+      return false;
+    }
+  }
+}
+

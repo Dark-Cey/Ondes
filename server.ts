@@ -3515,6 +3515,49 @@ async function startServer() {
     });
   });
 
+  app.post('/api/owner/rencontre/remove', async (req, res) => {
+    const authResult = await authorizeOwnerRequest(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const body = req.body as { targetCode?: string; fallbackName?: string };
+    const targetCode = normalizeOwnerTargetOndesCode(body?.targetCode);
+    if (!targetCode) {
+      res.status(400).json({ ok: false, error: 'Code OND invalide.' });
+      return;
+    }
+
+    const now = Date.now();
+    const acc = accountByCode.get(targetCode);
+    if (acc) {
+      acc.rencontreVisible = false;
+      acc.updatedAt = now;
+    }
+    const stub = hydratedDirectoryByCode.get(targetCode);
+    if (stub) {
+      stub.rencontreVisible = false;
+      stub.updatedAt = now;
+    } else {
+      const cleanName =
+        typeof body?.fallbackName === 'string' && body.fallbackName.trim()
+          ? body.fallbackName.trim().slice(0, 48)
+          : acc?.name ?? `Ondes-${targetCode.slice(4)}`;
+      hydratedDirectoryByCode.set(targetCode, {
+        code: targetCode,
+        name: cleanName,
+        isPremium: Boolean(acc?.isPremium),
+        rencontreVisible: false,
+        updatedAt: now,
+      });
+    }
+
+    persistStateNow();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, code: targetCode });
+  });
+
   // Configuration STUN / TURN dynamique pour des appels WebRTC fiables sur 4G/5G et NAT stricts
   app.get('/api/rtc/ice-servers', (req, res) => {
     const iceServers: Array<{
@@ -6393,7 +6436,7 @@ async function startServer() {
         city: acc.city,
         interests: acc.interests,
         mood: acc.mood,
-        rencontreVisible: acc.rencontreVisible,
+        rencontreVisible: acc.rencontreVisible ?? prevStub?.rencontreVisible,
         blockedCodes: acc.blockedCodes,
         contacts: acc.contacts,
         badgeHidden: acc.badgeHidden,

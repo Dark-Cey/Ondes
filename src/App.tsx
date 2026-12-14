@@ -63,6 +63,7 @@ import {
   fetchPublicRencontreProfilesFromCloud,
   fetchUrgentAnnouncementFromCloud,
   hasCloudUserDocCached,
+  hideOwnerRencontreDuplicateInCloud,
   isUserVerifiedForCloud,
   isVerifiedOwnerUser,
   loadCloudBackup,
@@ -6499,10 +6500,18 @@ export default function App() {
     };
   }, [authChecked, firebaseUser, isOnline, profile?.code, reloadStore]);
 
-  // Publier le profil Rencontre courant dans Firestore et hydrater l'annuaire côté propriétaire
+  // Publier le profil Rencontre courant dans Firestore uniquement pour un compte authentifié et nommé
   const rencontreInterestsKey = (profile?.interests ?? []).join('|');
   useEffect(() => {
     if (!authChecked || !isOnline || !profile?.code) return;
+    if (!firebaseUser && !profile.authUid) return;
+    if (
+      pendingUsernameSetupCode &&
+      pendingUsernameSetupCode === profile.code.toUpperCase()
+    ) {
+      return;
+    }
+    if (isPlaceholderOndesName(profile.name)) return;
     if (isFirestoreWritePaused()) return;
     const snapshotProfile = profile;
     const timer = window.setTimeout(() => {
@@ -6518,6 +6527,8 @@ export default function App() {
     authChecked,
     firebaseUser,
     isOnline,
+    pendingUsernameSetupCode,
+    profile?.authUid,
     profile?.avatarData,
     profile?.bio,
     profile?.city,
@@ -7522,6 +7533,50 @@ export default function App() {
     return { ok: true };
   };
 
+  const handleOwnerRemoveFromRencontre = async (
+    targetUser: RencontreUserItem
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isOwnerAccount || !firebaseUser || !isVerifiedOwnerUser(firebaseUser)) {
+      return { ok: false, error: 'Action réservée au propriétaire.' };
+    }
+    if (!isOnline) {
+      return { ok: false, error: 'Connexion Internet requise.' };
+    }
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const [serverResp, cloudOk] = await Promise.all([
+        fetch('/api/owner/rencontre/remove', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            targetCode: targetUser.code,
+            fallbackName: targetUser.name,
+          }),
+        })
+          .then((r) => r.ok)
+          .catch(() => false),
+        hideOwnerRencontreDuplicateInCloud(
+          firebaseUser,
+          targetUser.code,
+          targetUser.name
+        ).catch(() => false),
+      ]);
+      if (!serverResp && !cloudOk) {
+        return {
+          ok: false,
+          error: 'Impossible de retirer ce doublon pour le moment.',
+        };
+      }
+      showNotice(`${targetUser.name} (${targetUser.code}) retiré d’Ondes Rencontre.`);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Erreur lors de la suppression du doublon.' };
+    }
+  };
+
   const handleOpenContactByCode = (targetCode: string) => {
     const clean = targetCode.trim().toUpperCase();
     const match = contacts.find(
@@ -8504,6 +8559,8 @@ export default function App() {
                   : undefined
               }
               onNotify={showNotice}
+              isOwnerAccount={isOwnerAccount}
+              onOwnerRemoveFromRencontre={handleOwnerRemoveFromRencontre}
             />
           ) : activeTab === 'directory' && profile ? (
             <DirectoryView

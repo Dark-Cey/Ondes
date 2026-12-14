@@ -238,7 +238,9 @@ export const ShortsView: React.FC<ShortsViewProps> = ({
           <div className="mx-auto flex max-w-4xl flex-col lg:flex-row items-center justify-center gap-5">
             {/* 9:16 Vertical Player Frame */}
             <div className="relative w-full max-w-[360px] aspect-[9/16] max-h-[66dvh] sm:max-h-[72dvh] overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-slate-950 shadow-lg">
-              {current.source === 'tiktok' && current.videoId ? (
+              {current.source === 'tiktok' &&
+              current.videoId &&
+              /^\d+$/.test(current.videoId) ? (
                 isOnline ? (
                   ecoMode && !ecoVideoLoaded ? (
                     <div className="flex h-full flex-col items-center justify-center p-6 text-center text-white">
@@ -261,7 +263,7 @@ export const ShortsView: React.FC<ShortsViewProps> = ({
                   ) : (
                     <iframe
                       key={current.videoId}
-                      src={`https://www.tiktok.com/player/v1/${current.videoId}?embed_from=oembed&music_info=1&description=1&controls=1`}
+                      src={`https://www.tiktok.com/player/v1/${encodeURIComponent(current.videoId)}?embed_from=oembed&music_info=1&description=1&controls=1`}
                       title={current.title}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share"
                       allowFullScreen
@@ -270,14 +272,15 @@ export const ShortsView: React.FC<ShortsViewProps> = ({
                   )
                 ) : (
                   <div className="flex h-full flex-col items-center justify-center p-6 text-center text-white">
-                    {current.thumbnailUrl && (
-                      <img
-                        src={current.thumbnailUrl}
-                        alt={current.title}
-                        referrerPolicy="no-referrer"
-                        className="mb-4 max-h-48 rounded-xl object-cover opacity-75"
-                      />
-                    )}
+                    {current.thumbnailUrl &&
+                      /^https:\/\//i.test(current.thumbnailUrl) && (
+                        <img
+                          src={current.thumbnailUrl}
+                          alt={current.title}
+                          referrerPolicy="no-referrer"
+                          className="mb-4 max-h-48 rounded-xl object-cover opacity-75"
+                        />
+                      )}
                     <WifiOff className="h-7 w-7 text-amber-400" />
                     <p className="mt-3 text-sm font-semibold">
                       Vidéo TikTok hors ligne

@@ -69,6 +69,7 @@ interface RencontreViewProps {
   onOwnerRemoveFromRencontre?: (
     targetUser: RencontreUserItem
   ) => Promise<{ ok: boolean; error?: string }>;
+  focusInvitationsNonce?: number;
 }
 
 type QuickFilter = 'all' | 'online' | 'same_city' | 'certified';
@@ -173,8 +174,16 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
   onNotify,
   isOwnerAccount = false,
   onOwnerRemoveFromRencontre,
+  focusInvitationsNonce = 0,
 }) => {
-  const [subTab, setSubTab] = useState<'discover' | 'invitations'>('discover');
+  const [subTab, setSubTab] = useState<'discover' | 'invitations'>(() =>
+    incomingInvitations.length > 0 ? 'invitations' : 'discover'
+  );
+  useEffect(() => {
+    if (focusInvitationsNonce > 0) {
+      setSubTab('invitations');
+    }
+  }, [focusInvitationsNonce]);
   const [search, setSearch] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [users, setUsers] = useState<RencontreUserItem[]>([]);

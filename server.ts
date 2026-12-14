@@ -57,6 +57,23 @@ interface RelayMessage {
   deleteEvent?: { targetMessageId: string; deletedAt?: number };
   editedAt?: number;
   deletedForEveryone?: boolean;
+  expiresAt?: number;
+  deletedOriginalText?: string;
+  deletedOriginalPoll?: {
+    question: string;
+    options: Array<{ id: string; label: string; votes: string[] }>;
+    allowMultiple?: boolean;
+  };
+  deletedOriginalAttachmentType?: AttachmentType;
+  deletedOriginalAttachmentData?: string;
+  deletedOriginalAttachmentName?: string;
+  deletedOriginalAttachmentMime?: string;
+  deletedOriginalAttachmentSize?: number;
+  deletedOriginalLockedCipher?: {
+    ciphertext: string;
+    iv: string;
+    salt: string;
+  };
   groupCode?: string;
   groupName?: string;
   groupMembers?: ServerGroupMember[];
@@ -398,6 +415,81 @@ function sanitizeAvatarData(raw: unknown): string | undefined {
   return trimmed;
 }
 
+const BLOCKED_SERVER_ACTIVE_MIME_PATTERN =
+  /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|application\/javascript|text\/javascript|application\/x-javascript|text\/vbscript|application\/x-msdownload|application\/x-sh)/i;
+
+function isSafeServerAttachmentDataUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 22 * 1024 * 1024) return false;
+  const match = /^data:([^;,]+)[;,]/i.exec(trimmed);
+  if (!match) return false;
+  const mime = match[1].split(';')[0].trim().toLowerCase();
+  if (!mime || BLOCKED_SERVER_ACTIVE_MIME_PATTERN.test(mime)) return false;
+  return true;
+}
+
+function isSafeHttpsUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isValidOndesAccountCode(code: string): boolean {
+  const clean = code.trim().toUpperCase();
+  if (!clean || clean === 'OND-GUIDE') return false;
+  return /^OND-[A-Z0-9-]{3,24}$/.test(clean);
+}
+
+const MAX_SERVER_DELETED_MEDIA_CHARS = 1_500_000;
+
+function stripDeletedOriginalFields(
+  msg: ServerChatMessageItem
+): ServerChatMessageItem {
+  if (
+    msg.deletedOriginalText === undefined &&
+    msg.deletedOriginalPoll === undefined &&
+    msg.deletedOriginalAttachmentType === undefined &&
+    msg.deletedOriginalAttachmentData === undefined &&
+    msg.deletedOriginalAttachmentName === undefined &&
+    msg.deletedOriginalAttachmentMime === undefined &&
+    msg.deletedOriginalAttachmentSize === undefined &&
+    msg.deletedOriginalLockedCipher === undefined
+  ) {
+    return msg;
+  }
+  const copy = { ...msg };
+  delete copy.deletedOriginalText;
+  delete copy.deletedOriginalPoll;
+  delete copy.deletedOriginalAttachmentType;
+  delete copy.deletedOriginalAttachmentData;
+  delete copy.deletedOriginalAttachmentName;
+  delete copy.deletedOriginalAttachmentMime;
+  delete copy.deletedOriginalAttachmentSize;
+  delete copy.deletedOriginalLockedCipher;
+  return copy;
+}
+
+function sanitizeMessagesForAccountResponse(
+  code: string,
+  messages: ServerChatMessageItem[]
+): ServerChatMessageItem[] {
+  const now = Date.now();
+  const isPremiumRecipient = isCertificationActiveForCode(code).isPremium;
+  return messages
+    .filter((m) => !m.expiresAt || m.expiresAt > now)
+    .map((m) => {
+      if (isPremiumRecipient && m.deletedForEveryone && m.direction === 'incoming') {
+        return m;
+      }
+      return stripDeletedOriginalFields(m);
+    });
+}
+
 function broadcastPresenceToContacts(code: string, isOnline: boolean) {
   const clean = code.trim().toUpperCase();
   const seenAt = Date.now();
@@ -680,7 +772,6 @@ function extractCallerCredentials(req: express.Request): {
       ? authHeader.slice(7).trim()
       : '';
   const headerSyncKey = req.headers['x-ondes-sync-key'];
-  const querySyncKey = req.query?.syncKey;
   const bodySyncKey =
     req.body && typeof req.body === 'object'
       ? (req.body as { syncKey?: unknown }).syncKey
@@ -688,8 +779,6 @@ function extractCallerCredentials(req: express.Request): {
   const rawSyncKey =
     typeof headerSyncKey === 'string'
       ? headerSyncKey
-      : typeof querySyncKey === 'string'
-      ? querySyncKey
       : typeof bodySyncKey === 'string'
       ? bodySyncKey
       : '';
@@ -1552,7 +1641,15 @@ async function sendWebPushToCode(
     body: string;
     tag: string;
     url?: string;
-    type?: 'message' | 'call' | 'group_call' | 'certification' | 'test' | 'urgent';
+    type?:
+      | 'message'
+      | 'invite'
+      | 'friend_accept'
+      | 'call'
+      | 'group_call'
+      | 'certification'
+      | 'test'
+      | 'urgent';
   }
 ): Promise<number> {
   if (!webPushConfigured) return 0;
@@ -1711,7 +1808,7 @@ async function resolveTikTokUrl(rawUrl: string): Promise<{
     tiktokUrl: canonicalUrl,
     title: data.title?.trim() || 'Vidéo TikTok',
     authorName: data.author_name?.trim() || 'TikTok',
-    thumbnailUrl: data.thumbnail_url,
+    thumbnailUrl: isSafeHttpsUrl(data.thumbnail_url) ? data.thumbnail_url : undefined,
   };
 }
 
@@ -1939,11 +2036,19 @@ function pruneExpiredData() {
   const now = Date.now();
   const msgCutoff = now - 1000 * 60 * 60 * 24 * 7;
   for (const [code, list] of relayStore.entries()) {
-    const filtered = list.filter((m) => m.createdAt >= msgCutoff);
+    const filtered = list.filter(
+      (m) => m.createdAt >= msgCutoff && (!m.expiresAt || m.expiresAt > now)
+    );
     if (filtered.length === 0) {
       relayStore.delete(code);
     } else {
       relayStore.set(code, filtered);
+    }
+  }
+
+  for (const acc of accountByCode.values()) {
+    if (acc.messages.some((m) => m.expiresAt && m.expiresAt <= now)) {
+      acc.messages = acc.messages.filter((m) => !m.expiresAt || m.expiresAt > now);
     }
   }
 
@@ -1977,8 +2082,8 @@ function claimOrValidateAccount(
   const cleanName = name.trim().slice(0, 48);
   const norm = normalizeName(cleanName);
 
-  if (!cleanCode) {
-    return { ok: false, status: 400, error: 'Identifiant Ondes manquant.' };
+  if (!isValidOndesAccountCode(cleanCode)) {
+    return { ok: false, status: 400, error: 'Identifiant Ondes invalide.' };
   }
   if (!syncKey || syncKey.trim().length < 6) {
     return { ok: false, status: 400, error: 'Clé de synchronisation invalide.' };
@@ -2095,11 +2200,36 @@ async function startServer() {
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader(
       'Permissions-Policy',
       'camera=(self), microphone=(self), geolocation=()'
     );
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains'
+      );
+      res.setHeader(
+        'Content-Security-Policy',
+        [
+          "default-src 'self'",
+          "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
+          "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+          "font-src 'self' data: https://fonts.gstatic.com",
+          "img-src 'self' data: blob: https://*.googleusercontent.com https://*.tiktokcdn.com https://*.tiktokcdn-us.com https://p16-sign-va.tiktokcdn.com https://www.tiktok.com",
+          "media-src 'self' data: blob:",
+          "connect-src 'self' wss: ws: https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.web.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.tiktok.com",
+          "frame-src 'self' https://www.tiktok.com https://accounts.google.com https://*.firebaseapp.com https://*.web.app",
+          "worker-src 'self' blob:",
+          "object-src 'none'",
+          "base-uri 'self'",
+          "form-action 'self'",
+        ].join('; ')
+      );
+    }
     next();
   });
 
@@ -2213,7 +2343,10 @@ async function startServer() {
             ? account.appTheme
             : 'emerald',
         contacts: account?.contacts ?? [],
-        messages: account?.messages ?? [],
+        messages: sanitizeMessagesForAccountResponse(
+          cred.ondesCode,
+          account?.messages ?? []
+        ),
         statuses: [...myStatuses, ...contactStatuses],
         token,
       },
@@ -2474,6 +2607,12 @@ async function startServer() {
       res.status(400).json({ error: 'E-mail et mot de passe requis.' });
       return;
     }
+    if (!checkAuthIdentifierRateLimit(`auth-login-id:email:${email}`)) {
+      res.status(429).json({
+        error: 'Trop de tentatives pour cet e-mail. Patientez une minute.',
+      });
+      return;
+    }
 
     const cred = authCredentialsByKey.get(`email:${email}`);
     if (!cred || !verifyPasswordScrypt(password, cred.passwordSalt, cred.passwordHash)) {
@@ -2665,6 +2804,12 @@ async function startServer() {
     if (!phone || !password) {
       res.status(400).json({
         error: 'Numéro de téléphone et mot de passe requis.',
+      });
+      return;
+    }
+    if (!checkAuthIdentifierRateLimit(`auth-login-id:phone:${phone}`)) {
+      res.status(429).json({
+        error: 'Trop de tentatives pour ce numéro. Patientez une minute.',
       });
       return;
     }
@@ -3328,7 +3473,7 @@ async function startServer() {
   };
 
   app.post('/api/owner/certification/lookup', async (req, res) => {
-    const ipKey = req.ip || 'unknown';
+    const ipKey = getClientIp(req);
     if (!checkCertRateLimit(`owner-cert-lookup:${ipKey}`)) {
       res.status(429).json({
         ok: false,
@@ -3378,7 +3523,7 @@ async function startServer() {
   });
 
   app.post('/api/owner/certification/set', async (req, res) => {
-    const ipKey = req.ip || 'unknown';
+    const ipKey = getClientIp(req);
     if (!checkCertRateLimit(`owner-cert-set:${ipKey}`)) {
       res.status(429).json({
         ok: false,
@@ -3834,7 +3979,7 @@ async function startServer() {
   });
 
   app.post('/api/premium/verify-code', (req, res) => {
-    const ipKey = req.ip || 'unknown';
+    const ipKey = getClientIp(req);
     const body = req.body as {
       code?: string;
       passcode?: string;
@@ -3959,7 +4104,7 @@ async function startServer() {
   });
 
   app.post('/api/premium/admin/requests', (req, res) => {
-    const ipKey = req.ip || 'unknown';
+    const ipKey = getClientIp(req);
     if (!checkCertRateLimit(`admin:${ipKey}`)) {
       res.status(429).json({ error: 'Trop de tentatives. Patientez 1 minute.' });
       return;
@@ -3977,7 +4122,7 @@ async function startServer() {
   });
 
   app.post('/api/premium/admin/review', (req, res) => {
-    const ipKey = req.ip || 'unknown';
+    const ipKey = getClientIp(req);
     if (!checkCertRateLimit(`admin-review:${ipKey}`)) {
       res.status(429).json({ error: 'Trop de tentatives. Patientez 1 minute.' });
       return;
@@ -4125,6 +4270,12 @@ async function startServer() {
       res.status(400).json({ error: 'Code Ondes et clé de synchronisation requis.' });
       return;
     }
+    if (!checkAuthIdentifierRateLimit(`link-code:${code}`)) {
+      res.status(429).json({
+        error: 'Trop de tentatives sur ce code. Patientez une minute.',
+      });
+      return;
+    }
 
     const account = accountByCode.get(code);
     if (!account) {
@@ -4172,7 +4323,7 @@ async function startServer() {
         premiumRequest: latestReq,
       },
       contacts: account.contacts,
-      messages: account.messages,
+      messages: sanitizeMessagesForAccountResponse(code, account.messages),
       statuses: [...myStatuses, ...contactStatuses],
       serverTime: Date.now(),
     });
@@ -4340,11 +4491,23 @@ async function startServer() {
       msgMap.set(m.id, m);
     }
     if (Array.isArray(body.messages)) {
-      for (const m of body.messages) {
-        if (!m?.id) continue;
+      for (const rawM of body.messages.slice(-500)) {
+        if (!rawM?.id || typeof rawM.id !== 'string') continue;
+        if (typeof rawM.expiresAt === 'number' && rawM.expiresAt <= now) continue;
+        const m: ServerChatMessageItem =
+          rawM.attachmentData && !isSafeServerAttachmentDataUrl(rawM.attachmentData)
+            ? {
+                ...rawM,
+                attachmentType: undefined,
+                attachmentData: undefined,
+                attachmentName: undefined,
+                attachmentMime: undefined,
+                attachmentSize: undefined,
+              }
+            : rawM;
         const prev = msgMap.get(m.id);
         if (!prev) {
-          msgMap.set(m.id, m);
+          msgMap.set(m.id, m.direction === 'outgoing' ? stripDeletedOriginalFields(m) : m);
           serverStateMutated = true;
         } else {
           const nextStatus =
@@ -4379,6 +4542,20 @@ async function startServer() {
             if (!prev.deletedForEveryone) {
               serverStateMutated = true;
             }
+            const isIncomingCopy = prev.direction === 'incoming';
+            const preservedAttData = isIncomingCopy
+              ? prev.deletedOriginalAttachmentData ??
+                m.deletedOriginalAttachmentData ??
+                (!prev.deletedForEveryone ? prev.attachmentData : undefined) ??
+                (!m.deletedForEveryone ? m.attachmentData : undefined)
+              : undefined;
+            const safePreservedAttData =
+              preservedAttData &&
+              preservedAttData.length <= MAX_SERVER_DELETED_MEDIA_CHARS &&
+              isSafeServerAttachmentDataUrl(preservedAttData)
+                ? preservedAttData
+                : undefined;
+
             msgMap.set(m.id, {
               ...prev,
               text: '',
@@ -4391,6 +4568,52 @@ async function startServer() {
               attachmentSize: undefined,
               reactions: undefined,
               lockedCipher: undefined,
+              deletedOriginalText: isIncomingCopy
+                ? prev.deletedOriginalText ??
+                  m.deletedOriginalText ??
+                  (!prev.deletedForEveryone && prev.text
+                    ? prev.text
+                    : !m.deletedForEveryone && m.text
+                    ? m.text
+                    : undefined)
+                : undefined,
+              deletedOriginalPoll: isIncomingCopy
+                ? prev.deletedOriginalPoll ??
+                  m.deletedOriginalPoll ??
+                  (!prev.deletedForEveryone ? prev.poll : undefined) ??
+                  (!m.deletedForEveryone ? m.poll : undefined)
+                : undefined,
+              deletedOriginalAttachmentType: isIncomingCopy && safePreservedAttData
+                ? prev.deletedOriginalAttachmentType ??
+                  m.deletedOriginalAttachmentType ??
+                  (!prev.deletedForEveryone ? prev.attachmentType : undefined) ??
+                  (!m.deletedForEveryone ? m.attachmentType : undefined)
+                : undefined,
+              deletedOriginalAttachmentData: safePreservedAttData,
+              deletedOriginalAttachmentName: isIncomingCopy && safePreservedAttData
+                ? prev.deletedOriginalAttachmentName ??
+                  m.deletedOriginalAttachmentName ??
+                  (!prev.deletedForEveryone ? prev.attachmentName : undefined) ??
+                  (!m.deletedForEveryone ? m.attachmentName : undefined)
+                : undefined,
+              deletedOriginalAttachmentMime: isIncomingCopy && safePreservedAttData
+                ? prev.deletedOriginalAttachmentMime ??
+                  m.deletedOriginalAttachmentMime ??
+                  (!prev.deletedForEveryone ? prev.attachmentMime : undefined) ??
+                  (!m.deletedForEveryone ? m.attachmentMime : undefined)
+                : undefined,
+              deletedOriginalAttachmentSize: isIncomingCopy && safePreservedAttData
+                ? prev.deletedOriginalAttachmentSize ??
+                  m.deletedOriginalAttachmentSize ??
+                  (!prev.deletedForEveryone ? prev.attachmentSize : undefined) ??
+                  (!m.deletedForEveryone ? m.attachmentSize : undefined)
+                : undefined,
+              deletedOriginalLockedCipher: isIncomingCopy
+                ? prev.deletedOriginalLockedCipher ??
+                  m.deletedOriginalLockedCipher ??
+                  (!prev.deletedForEveryone ? prev.lockedCipher : undefined) ??
+                  (!m.deletedForEveryone ? m.lockedCipher : undefined)
+                : undefined,
             });
             continue;
           }
@@ -4444,11 +4667,13 @@ async function startServer() {
               ? m.lockedCipher ?? prev.lockedCipher
               : prev.lockedCipher ?? m.lockedCipher,
             attachmentData: prev.attachmentData ?? m.attachmentData,
+            expiresAt: prev.expiresAt ?? m.expiresAt,
           });
         }
       }
     }
     account.messages = Array.from(msgMap.values())
+      .filter((m) => !m.expiresAt || m.expiresAt > now)
       .sort((a, b) => a.createdAt - b.createdAt)
       .slice(-400);
 
@@ -4583,7 +4808,7 @@ async function startServer() {
           ? { ...c, avatarData: peerAcc.avatarData }
           : c;
       }),
-      messages: account.messages,
+      messages: sanitizeMessagesForAccountResponse(account.code, account.messages),
       statuses: [...myStatuses, ...contactStatuses],
       serverTime: now,
     });
@@ -4696,6 +4921,22 @@ async function startServer() {
         (m) => m.id === relayMsg.deleteEvent?.targetMessageId
       );
       if (target && target.senderCode.toUpperCase() === sender) {
+        if (direction === 'incoming' && !target.deletedForEveryone) {
+          target.deletedOriginalText = target.text || undefined;
+          target.deletedOriginalPoll = target.poll;
+          target.deletedOriginalLockedCipher = target.lockedCipher;
+          if (
+            target.attachmentData &&
+            target.attachmentData.length <= MAX_SERVER_DELETED_MEDIA_CHARS &&
+            isSafeServerAttachmentDataUrl(target.attachmentData)
+          ) {
+            target.deletedOriginalAttachmentType = target.attachmentType;
+            target.deletedOriginalAttachmentData = target.attachmentData;
+            target.deletedOriginalAttachmentName = target.attachmentName;
+            target.deletedOriginalAttachmentMime = target.attachmentMime;
+            target.deletedOriginalAttachmentSize = target.attachmentSize;
+          }
+        }
         target.deletedForEveryone = true;
         target.text = '';
         target.poll = undefined;
@@ -4761,6 +5002,10 @@ async function startServer() {
         direction,
         transport: 'queue',
         status: 'synced',
+        expiresAt:
+          relayMsg.selfDestructSec && !relayMsg.isSecret && !relayMsg.encrypted
+            ? Date.now() + relayMsg.selfDestructSec * 1000
+            : undefined,
         lockedCipher:
           relayMsg.encrypted && relayMsg.iv && relayMsg.salt
             ? {
@@ -4809,6 +5054,19 @@ async function startServer() {
       res.status(senderAuth.status).json({ error: senderAuth.error });
       return;
     }
+    if (body.text.length > 260_000) {
+      res.status(413).json({ error: 'Message texte trop volumineux.' });
+      return;
+    }
+    if (
+      body.attachmentData !== undefined &&
+      !isSafeServerAttachmentDataUrl(body.attachmentData)
+    ) {
+      res.status(400).json({
+        error: 'Type de pièce jointe non autorisé pour des raisons de sécurité.',
+      });
+      return;
+    }
     const attachmentType: AttachmentType | undefined =
       body.attachmentType === 'image' ||
       body.attachmentType === 'audio' ||
@@ -4817,8 +5075,15 @@ async function startServer() {
         ? body.attachmentType
         : undefined;
 
+    const selfDestructSec =
+      typeof body.selfDestructSec === 'number' &&
+      Number.isFinite(body.selfDestructSec) &&
+      body.selfDestructSec > 0
+        ? Math.min(2_592_000, Math.round(body.selfDestructSec))
+        : undefined;
+
     const relayMsg: RelayMessage = {
-      id: body.id,
+      id: body.id.slice(0, 128),
       senderCode: sender,
       senderName:
         typeof body.senderName === 'string' ? body.senderName.slice(0, 64) : 'Contact',
@@ -4855,9 +5120,10 @@ async function startServer() {
             }
           : undefined,
       isSecret: Boolean(body.isSecret),
-      selfDestructSec:
-        typeof body.selfDestructSec === 'number' && body.selfDestructSec > 0
-          ? Math.min(300, Math.round(body.selfDestructSec))
+      selfDestructSec,
+      expiresAt:
+        selfDestructSec && !Boolean(body.isSecret) && !Boolean(body.encrypted)
+          ? Date.now() + selfDestructSec * 1000
           : undefined,
       voiceEffect:
         body.voiceEffect === 'deep' ||
@@ -5006,6 +5272,13 @@ async function startServer() {
     if (isGroupRecipient) {
       const serverGroup = groupsStore.get(recipient);
       const membersList = serverGroup?.members ?? relayMsg.groupMembers ?? [];
+      const isSenderMember = membersList.some(
+        (m) => m.code.trim().toUpperCase() === sender
+      );
+      if (!isSenderMember) {
+        res.status(403).json({ error: 'Vous n’êtes pas membre de ce groupe.' });
+        return;
+      }
       if (serverGroup) {
         relayMsg.groupCode = serverGroup.groupCode;
         relayMsg.groupName = serverGroup.name;
@@ -5697,11 +5970,21 @@ async function startServer() {
       return;
     }
 
+    if (
+      body.mediaData !== undefined &&
+      !isSafeServerAttachmentDataUrl(body.mediaData)
+    ) {
+      res.status(400).json({
+        error: 'Média de statut non autorisé pour des raisons de sécurité.',
+      });
+      return;
+    }
+
     const existingList = statusStore.get(authorCode) ?? [];
     const existingMatch = existingList.find((s) => s.id === body.id);
 
     const item: ServerStatusItem = {
-      id: body.id,
+      id: body.id.slice(0, 128),
       authorCode,
       authorName:
         typeof body.authorName === 'string' ? body.authorName.slice(0, 48) : authorCode,
@@ -5878,25 +6161,29 @@ async function startServer() {
   });
 
   app.get('/api/statuses', (req, res) => {
+    const rawViewer =
+      typeof req.query.viewerCode === 'string' ? req.query.viewerCode.trim().toUpperCase() : '';
+    const authCheck = verifyCallerForCode(req, rawViewer);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+
     const rawCodes = typeof req.query.codes === 'string' ? req.query.codes : '';
     const codeSet = new Set(
       rawCodes
         .split(',')
         .map((c) => c.trim().toUpperCase())
-        .filter(Boolean)
+        .filter((c) => isValidOndesAccountCode(c))
+        .slice(0, 65)
     );
-
-    const rawViewer =
-      typeof req.query.viewerCode === 'string' ? req.query.viewerCode.trim().toUpperCase() : '';
-    if (rawViewer && verifyCallerForCode(req, rawViewer).ok) {
-      codeSet.add(rawViewer);
-      const viewerAcc = accountByCode.get(rawViewer);
-      if (viewerAcc) {
-        for (const c of viewerAcc.contacts) {
-          const cCode = c.code.trim().toUpperCase();
-          if (cCode && !cCode.startsWith('GRP-') && cCode !== 'OND-GUIDE') {
-            codeSet.add(cCode);
-          }
+    codeSet.add(rawViewer);
+    const viewerAcc = accountByCode.get(rawViewer);
+    if (viewerAcc) {
+      for (const c of viewerAcc.contacts) {
+        const cCode = c.code.trim().toUpperCase();
+        if (isValidOndesAccountCode(cCode)) {
+          codeSet.add(cCode);
         }
       }
     }
@@ -6771,7 +7058,8 @@ async function startServer() {
         title: `${fromAccount.name} a accepté votre invitation`,
         body: 'Vous êtes maintenant ajoutés dans votre répertoire Ondes.',
         tag: `ondes-friend-${reciprocalPending.id}`,
-        url: '/',
+        url: '/?tab=rencontre',
+        type: 'friend_accept',
       });
 
       res.json({
@@ -6794,12 +7082,17 @@ async function startServer() {
       if (cleanNote && !existingPending.note) {
         existingPending.note = cleanNote;
         existingPending.updatedAt = now;
-        schedulePersist();
+        persistStateNow();
       }
+      const existingEnriched = enrichFriendInvitation(existingPending);
+      pushToUserSockets(toCode, {
+        type: 'friend:invite',
+        invitation: existingEnriched,
+      });
       res.json({
         ok: true,
         alreadyPending: true,
-        invitation: enrichFriendInvitation(existingPending),
+        invitation: existingEnriched,
       });
       return;
     }
@@ -6824,7 +7117,7 @@ async function startServer() {
       updatedAt: now,
     };
     friendInvitationsStore.set(created.id, created);
-    schedulePersist();
+    persistStateNow();
 
     const enriched = enrichFriendInvitation(created);
     pushToUserSockets(toCode, {
@@ -6837,7 +7130,8 @@ async function startServer() {
         ? `${fromAccount.name} : « ${cleanNote} »`
         : `${fromAccount.name} (${fromCode}) souhaite rejoindre votre répertoire.`,
       tag: `ondes-invite-${created.id}`,
-      url: '/',
+      url: '/?tab=rencontre',
+      type: 'invite',
     });
 
     res.json({ ok: true, invitation: enriched });
@@ -6970,7 +7264,8 @@ async function startServer() {
       title: `${toAccount.name} a accepté votre invitation`,
       body: 'Vous êtes maintenant ajoutés dans votre répertoire Ondes.',
       tag: `ondes-accepted-${inv.id}`,
-      url: '/',
+      url: '/?tab=rencontre',
+      type: 'friend_accept',
     });
 
     res.json({
@@ -7019,6 +7314,18 @@ async function startServer() {
       return;
     }
 
+    const addedByCode =
+      typeof body?.addedByCode === 'string'
+        ? body.addedByCode.trim().toUpperCase()
+        : '';
+    if (body.saveToFeed !== false || addedByCode) {
+      const authCheck = verifyCallerForCode(req, addedByCode);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ error: authCheck.error });
+        return;
+      }
+    }
+
     try {
       const resolved = await resolveTikTokUrl(rawUrl);
       const item: ServerShortItem = {
@@ -7028,11 +7335,10 @@ async function startServer() {
         authorName: resolved.authorName,
         videoId: resolved.videoId,
         tiktokUrl: resolved.tiktokUrl,
-        thumbnailUrl: resolved.thumbnailUrl,
-        addedByCode:
-          typeof body.addedByCode === 'string'
-            ? body.addedByCode.trim().toUpperCase()
-            : undefined,
+        thumbnailUrl: isSafeHttpsUrl(resolved.thumbnailUrl)
+          ? resolved.thumbnailUrl
+          : undefined,
+        addedByCode: addedByCode || undefined,
         createdAt: Date.now(),
       };
 
@@ -7048,12 +7354,13 @@ async function startServer() {
 
       res.json({ short: item });
     } catch (err) {
-      res.status(400).json({
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Impossible de charger cette vidéo TikTok.',
-      });
+      const msg =
+        err instanceof Error &&
+        /TikTok|vidéo/i.test(err.message) &&
+        err.message.length < 160
+          ? err.message
+          : 'Impossible de charger cette vidéo TikTok.';
+      res.status(400).json({ error: msg });
     }
   });
 
@@ -7234,11 +7541,12 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
           }
           res.end();
         } catch (streamErr) {
-          const msg =
-            streamErr instanceof Error
-              ? streamErr.message
-              : 'Erreur lors de la requête à Sarcey Assistant.';
-          res.write(`data: ${JSON.stringify({ error: msg })}\n\n`);
+          console.error('[Assistant stream error]', streamErr);
+          res.write(
+            `data: ${JSON.stringify({
+              error: 'Le service assistant est temporairement indisponible.',
+            })}\n\n`
+          );
           res.end();
         }
         return;
@@ -7260,9 +7568,10 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
 
       res.json({ reply });
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Erreur lors de la requête à Sarcey Assistant.';
-      res.status(500).json({ error: msg });
+      console.error('[Assistant error]', err);
+      res
+        .status(500)
+        .json({ error: 'Le service assistant est temporairement indisponible.' });
     }
   });
 
@@ -7358,6 +7667,20 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
             }
             set.add(ws);
             broadcastPresenceToContacts(registeredCode, true);
+            for (const inv of friendInvitationsStore.values()) {
+              if (inv.status === 'pending' && inv.toCode === registeredCode) {
+                try {
+                  ws.send(
+                    JSON.stringify({
+                      type: 'friend:invite',
+                      invitation: enrichFriendInvitation(inv),
+                    })
+                  );
+                } catch {
+                  // ignore socket send error
+                }
+              }
+            }
           }
         } else if (msg.type === 'chat:typing' && registeredCode) {
           const isTyping = Boolean(msg.isTyping);
@@ -7393,15 +7716,46 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
         } else if (
           msg.type === 'call:signal' &&
           registeredCode &&
-          msg.signal?.toCode &&
+          msg.signal &&
+          typeof msg.signal.id === 'string' &&
+          typeof msg.signal.callId === 'string' &&
+          typeof msg.signal.toCode === 'string' &&
           typeof msg.signal.fromCode === 'string' &&
-          msg.signal.fromCode.trim().toUpperCase() === registeredCode
+          msg.signal.fromCode.trim().toUpperCase() === registeredCode &&
+          [
+            'invite',
+            'accept',
+            'reject',
+            'offer',
+            'answer',
+            'ice',
+            'hangup',
+            'group_join',
+            'group_leave',
+          ].includes(msg.signal.kind) &&
+          (msg.signal.mediaKind === 'audio' || msg.signal.mediaKind === 'video') &&
+          (!msg.signal.sdp ||
+            (typeof msg.signal.sdp === 'string' && msg.signal.sdp.length <= 65536))
         ) {
-          const now = Date.now();
           const toCode = msg.signal.toCode.trim().toUpperCase();
+          if (!/^(OND|GRP)-[A-Z0-9-]+$/.test(toCode)) return;
+          if (msg.signal.candidate !== undefined) {
+            try {
+              if (JSON.stringify(msg.signal.candidate).length > 8192) return;
+            } catch {
+              return;
+            }
+          }
+          const now = Date.now();
           const sig: ServerCallSignal = {
             ...msg.signal,
+            id: msg.signal.id.slice(0, 128),
+            callId: msg.signal.callId.slice(0, 128),
             fromCode: registeredCode,
+            fromName:
+              typeof msg.signal.fromName === 'string'
+                ? msg.signal.fromName.slice(0, 64)
+                : registeredCode,
             fromPremium: isCertificationActiveForCode(registeredCode).isPremium,
             toCode,
             serverReceivedAt: now,
@@ -7415,15 +7769,23 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
         } else if (
           msg.type === 'relay:ack' &&
           registeredCode &&
-          msg.ack?.toCode &&
+          msg.ack &&
+          typeof msg.ack.messageId === 'string' &&
+          typeof msg.ack.toCode === 'string' &&
           typeof msg.ack.fromCode === 'string' &&
           msg.ack.fromCode.trim().toUpperCase() === registeredCode
         ) {
-          const now = Date.now();
           const toCode = msg.ack.toCode.trim().toUpperCase();
+          if (!/^OND-[A-Z0-9-]+$/.test(toCode)) return;
+          const now = Date.now();
           const ack: ServerAckEvent = {
             ...msg.ack,
+            messageId: msg.ack.messageId.slice(0, 128),
             fromCode: registeredCode,
+            fromName:
+              typeof msg.ack.fromName === 'string'
+                ? msg.ack.fromName.slice(0, 64)
+                : registeredCode,
             toCode,
             serverReceivedAt: now,
           };

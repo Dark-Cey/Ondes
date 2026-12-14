@@ -30,8 +30,10 @@ import {
   dataUrlToBlob,
   extractMimeFromDataUrl,
   formatBytes,
+  formatRemainingEphemeral,
   inferAudioMime,
   inferVideoMime,
+  isSafeAttachmentDataUrl,
 } from '../utils/fileHelpers';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
 import { FileViewerModal } from './FileViewerModal';
@@ -43,6 +45,8 @@ interface MessageBubbleProps {
   isGroup?: boolean;
   ecoMode?: boolean;
   isPinned?: boolean;
+  isActiveSearchMatch?: boolean;
+  canRevealDeleted?: boolean;
   searchQuery?: string;
   onShareAsQR: (message: ChatMessage) => void;
   onUnlockEncrypted: (message: ChatMessage, passphrase: string) => Promise<boolean>;
@@ -85,6 +89,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   isGroup = false,
   ecoMode = false,
   isPinned = false,
+  isActiveSearchMatch = false,
+  canRevealDeleted = false,
   searchQuery,
   onShareAsQR,
   onUnlockEncrypted,
@@ -106,19 +112,38 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [secretRevealed, setSecretRevealed] = useState(false);
   const [ecoRevealed, setEcoRevealed] = useState(false);
+  const [deletedRevealed, setDeletedRevealed] = useState(false);
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
 
   useEffect(() => {
     setEcoRevealed(false);
   }, [message.id, ecoMode]);
 
+  const hasSafeAttachment = Boolean(
+    message.attachmentData && isSafeAttachmentDataUrl(message.attachmentData)
+  );
+  const hasSafeDeletedAttachment = Boolean(
+    message.deletedOriginalAttachmentData &&
+      isSafeAttachmentDataUrl(message.deletedOriginalAttachmentData)
+  );
+  const canInspectDeleted = Boolean(
+    canRevealDeleted &&
+      !isOutgoing &&
+      message.deletedForEveryone &&
+      (message.deletedOriginalText ||
+        message.deletedOriginalPoll ||
+        hasSafeDeletedAttachment ||
+        message.deletedOriginalLockedCipher)
+  );
+
   const hideMediaForEco = Boolean(
-    ecoMode && !ecoRevealed && message.attachmentData && message.attachmentType
+    ecoMode && !ecoRevealed && hasSafeAttachment && message.attachmentType
   );
 
   useEffect(() => {
     if (
       hideMediaForEco ||
+      !hasSafeAttachment ||
       !message.attachmentData ||
       message.attachmentType === 'audio'
     ) {
@@ -138,6 +163,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     }
   }, [
     hideMediaForEco,
+    hasSafeAttachment,
     message.attachmentData,
     message.attachmentMime,
     message.attachmentType,
@@ -273,7 +299,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           isOutgoing
             ? 'bg-gradient-to-br from-teal-700 to-teal-800 text-white rounded-br-sm shadow-teal-950/10'
             : 'bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-sm'
-        } ${isPinned ? 'ring-2 ring-amber-400/75 dark:ring-amber-500/60' : ''}`}
+        } ${isPinned ? 'ring-2 ring-amber-400/75 dark:ring-amber-500/60' : ''} ${
+          isActiveSearchMatch
+            ? 'ring-2 ring-amber-400 shadow-md shadow-amber-500/20'
+            : ''
+        }`}
       >
         {isPinned && (
           <div
@@ -308,20 +338,125 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
         {/* Deleted for everyone tombstone */}
         {message.deletedForEveryone ? (
-          <p
-            className={`flex items-center gap-1.5 text-xs italic ${
-              isOutgoing
-                ? 'text-teal-100/85'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <Ban className="h-3.5 w-3.5 shrink-0" />
-            <span>
-              {isOutgoing
-                ? 'Vous avez supprimé ce message'
-                : 'Ce message a été supprimé'}
-            </span>
-          </p>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p
+                className={`flex items-center gap-1.5 text-xs italic ${
+                  isOutgoing
+                    ? 'text-teal-100/85'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Ban className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {isOutgoing
+                    ? 'Vous avez supprimé ce message'
+                    : 'Ce message a été supprimé'}
+                </span>
+              </p>
+              {canInspectDeleted && (
+                <button
+                  type="button"
+                  onClick={() => setDeletedRevealed((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-0.5 text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors"
+                >
+                  {deletedRevealed ? (
+                    <>
+                      <EyeOff className="h-3 w-3 shrink-0" />
+                      <span>Masquer</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-3 w-3 shrink-0" />
+                      <span>Lire</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {canInspectDeleted && deletedRevealed && (
+              <div className="rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/90 dark:bg-slate-950/70 p-2.5 space-y-2 text-slate-800 dark:text-slate-100">
+                {hasSafeDeletedAttachment &&
+                  message.deletedOriginalAttachmentData &&
+                  message.deletedOriginalAttachmentType === 'image' && (
+                    <img
+                      src={message.deletedOriginalAttachmentData}
+                      alt={message.deletedOriginalAttachmentName || 'Image supprimée'}
+                      referrerPolicy="no-referrer"
+                      className="max-h-56 w-full rounded-lg object-cover"
+                    />
+                  )}
+                {hasSafeDeletedAttachment &&
+                  message.deletedOriginalAttachmentData &&
+                  message.deletedOriginalAttachmentType === 'video' && (
+                    <video
+                      controls
+                      playsInline
+                      preload="metadata"
+                      src={message.deletedOriginalAttachmentData}
+                      className="max-h-60 w-full rounded-lg bg-black"
+                    />
+                  )}
+                {hasSafeDeletedAttachment &&
+                  message.deletedOriginalAttachmentData &&
+                  message.deletedOriginalAttachmentType === 'audio' && (
+                    <AudioMessagePlayer
+                      dataUrl={message.deletedOriginalAttachmentData}
+                      fileName={message.deletedOriginalAttachmentName || 'memo-vocal.wav'}
+                      mimeType={inferAudioMime(
+                        message.deletedOriginalAttachmentName,
+                        message.deletedOriginalAttachmentMime
+                      )}
+                      variant="incoming"
+                    />
+                  )}
+                {hasSafeDeletedAttachment &&
+                  message.deletedOriginalAttachmentData &&
+                  message.deletedOriginalAttachmentType === 'file' && (
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate font-medium">
+                        {message.deletedOriginalAttachmentName || 'Document'}
+                        {message.deletedOriginalAttachmentSize
+                          ? ` (${formatBytes(message.deletedOriginalAttachmentSize)})`
+                          : ''}
+                      </span>
+                      <a
+                        href={message.deletedOriginalAttachmentData}
+                        download={message.deletedOriginalAttachmentName || 'document'}
+                        className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-teal-800 shrink-0"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>Télécharger</span>
+                      </a>
+                    </div>
+                  )}
+                {message.deletedOriginalPoll && (
+                  <div className="space-y-1 text-xs">
+                    <p className="font-semibold">
+                      📊 {renderHighlightedText(message.deletedOriginalPoll.question, searchQuery)}
+                    </p>
+                    <ul className="list-disc pl-4 space-y-0.5 text-slate-600 dark:text-slate-300">
+                      {message.deletedOriginalPoll.options.map((opt) => (
+                        <li key={opt.id}>{opt.label}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {message.deletedOriginalLockedCipher && (
+                  <p className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span>Message protégé par phrase secrète.</span>
+                  </p>
+                )}
+                {message.deletedOriginalText && (
+                  <p className="whitespace-pre-wrap break-words text-sm">
+                    {renderHighlightedText(message.deletedOriginalText, searchQuery)}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         ) : isBlurredSecret ? (
           <button
             type="button"
@@ -374,7 +509,14 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               </button>
             )}
 
+            {!hideMediaForEco && message.attachmentData && !hasSafeAttachment && (
+              <p className="mb-2 rounded-lg border border-rose-300/60 bg-rose-50/80 dark:bg-rose-950/30 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-300">
+                Pièce jointe bloquée par sécurité.
+              </p>
+            )}
+
             {!hideMediaForEco &&
+              hasSafeAttachment &&
               message.attachmentType === 'image' &&
               message.attachmentData && (
               <div className="mb-2 overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-800">
@@ -395,6 +537,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             )}
 
             {!hideMediaForEco &&
+              hasSafeAttachment &&
               message.attachmentType === 'video' &&
               message.attachmentData && (
               <div className="mb-2 overflow-hidden rounded-xl bg-black/95 border border-black/20">
@@ -445,6 +588,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             )}
 
             {!hideMediaForEco &&
+              hasSafeAttachment &&
               message.attachmentType === 'audio' &&
               message.attachmentData && (
               <div className="mb-2">
@@ -459,6 +603,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             )}
 
             {!hideMediaForEco &&
+              hasSafeAttachment &&
               message.attachmentType === 'file' &&
               message.attachmentData && (
               <div
@@ -680,7 +825,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           {remainingSec !== null && !message.deletedForEveryone && (
             <span className="inline-flex items-center gap-1 text-amber-300 dark:text-amber-400 font-medium">
               <Flame className="h-3 w-3" />
-              <span>{remainingSec}s</span>
+              <span>{formatRemainingEphemeral(remainingSec)}</span>
             </span>
           )}
           {message.encrypted && !message.lockedCipher && (
@@ -850,7 +995,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         </div>
       )}
 
-      {showFileViewer && message.attachmentData && message.attachmentType && (
+      {showFileViewer &&
+        hasSafeAttachment &&
+        message.attachmentData &&
+        message.attachmentType && (
         <FileViewerModal
           attachmentType={message.attachmentType}
           attachmentData={message.attachmentData}

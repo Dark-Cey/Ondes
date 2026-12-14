@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   Bell,
   BellOff,
@@ -89,6 +90,7 @@ import type {
   ChatThemeTone,
   Contact,
   DeliveryReceiptEvent,
+  EphemeralDurationSec,
   FriendInvitation,
   GroupMember,
   MessageCapsulePayload,
@@ -137,7 +139,9 @@ import {
   compressWallpaperToDataUrl,
   fileToAttachment,
   formatBytes,
+  formatEphemeralDurationLabel,
   isPlaceholderOndesName,
+  isSafeAttachmentDataUrl,
   normalizeAccountName,
 } from './utils/fileHelpers';
 import { applyVoiceEffectToWav } from './utils/audioCodec';
@@ -446,6 +450,10 @@ export default function App() {
   const [composerMode, setComposerMode] = useState<
     'normal' | 'secret' | 'ephemeral'
   >('normal');
+  const [ephemeralDurationSec, setEphemeralDurationSec] =
+    useState<EphemeralDurationSec>(86400);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [unreadBelowCount, setUnreadBelowCount] = useState(0);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
   const [showPollModal, setShowPollModal] = useState(false);
@@ -560,6 +568,7 @@ export default function App() {
     }
   });
   const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [focusInvitationsNonce, setFocusInvitationsNonce] = useState(0);
   const [urgentNotice, setUrgentNotice] =
     useState<UrgentAnnouncementNotice | null>(null);
 
@@ -583,6 +592,12 @@ export default function App() {
   const broadcastRef = useRef<BroadcastChannel | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const prevThreadMetaRef = useRef<{
+    contactId: string | null;
+    count: number;
+    lastId: string | null;
+  }>({ contactId: null, count: 0, lastId: null });
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const emojiToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const composerToolsBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -597,6 +612,9 @@ export default function App() {
   const inFlightHandleAuthRef = useRef<{ uid: string; promise: Promise<void> } | null>(null);
   const lastOwnerRefreshAtRef = useRef<number>(0);
   const lastCloudBackupAtRef = useRef<number>(0);
+  const lastInvitePollAtRef = useRef<number>(0);
+  const notifiedInviteIdsRef = useRef<Set<string>>(new Set());
+  const notifiedAcceptedIdsRef = useRef<Set<string>>(new Set());
   const initialCloudPullUidRef = useRef<string | null>(null);
   const ownerRencontreHydratedUidRef = useRef<string | null>(null);
   const clientDeviceIdRef = useRef<string>(crypto.randomUUID());
@@ -783,26 +801,118 @@ export default function App() {
     });
   }, [showNotice]);
 
+  const notifyIncomingFriendInvitation = useCallback(
+    (inv: FriendInvitation, targetProfile?: UserProfile | null) => {
+      const p = targetProfile ?? profileRef.current ?? profile;
+      const myCodeUpper = p?.code?.trim().toUpperCase() ?? '';
+      if (!inv?.id || !myCodeUpper) return;
+      if (inv.fromCode.trim().toUpperCase() === myCodeUpper) return;
+
+      const storageKey = `ondes_seen_invite_ids_v1_${myCodeUpper}`;
+      if (notifiedInviteIdsRef.current.has(inv.id)) return;
+      let persistedList: string[] = [];
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as unknown;
+          if (Array.isArray(parsed)) {
+            persistedList = parsed.filter((x): x is string => typeof x === 'string');
+          }
+        }
+      } catch {
+        // ignore storage restriction
+      }
+      if (persistedList.includes(inv.id)) {
+        notifiedInviteIdsRef.current.add(inv.id);
+        return;
+      }
+
+      notifiedInviteIdsRef.current.add(inv.id);
+      const nextStored = [...persistedList, inv.id].slice(-120);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(nextStored));
+      } catch {
+        // ignore storage restriction
+      }
+
+      playNotifySound('message');
+      showNotice(
+        inv.note
+          ? `Nouvelle invitation Rencontre de ${inv.fromName} : « ${inv.note} »`
+          : `Nouvelle invitation Rencontre de ${inv.fromName} (${inv.fromCode}).`
+      );
+      if (p?.notificationsEnabled ?? true) {
+        void showSystemNotification(
+          'Nouvelle invitation Ondes Rencontre',
+          inv.note
+            ? `${inv.fromName} : « ${inv.note} »`
+            : `${inv.fromName} (${inv.fromCode}) souhaite rejoindre votre répertoire.`,
+          `ondes-invite-${inv.id}`,
+          { requireInteraction: true }
+        );
+      }
+    },
+    [profile, showNotice]
+  );
+
+  const notifyAcceptedFriendContact = useCallback(
+    (
+      contact: Contact,
+      invitationId?: string,
+      targetProfile?: UserProfile | null
+    ) => {
+      const p = targetProfile ?? profileRef.current ?? profile;
+      const dedupId = invitationId || `${contact.code.toUpperCase()}-${contact.lastMessageAt || 0}`;
+      if (notifiedAcceptedIdsRef.current.has(dedupId)) return;
+      notifiedAcceptedIdsRef.current.add(dedupId);
+
+      playNotifySound('message');
+      showNotice(
+        `${contact.name} (${contact.code}) a été ajouté à votre répertoire !`
+      );
+      if (p?.notificationsEnabled ?? true) {
+        void showSystemNotification(
+          'Invitation acceptée sur Ondes',
+          `${contact.name} (${contact.code}) a rejoint votre répertoire.`,
+          `ondes-accepted-${dedupId}`
+        );
+      }
+    },
+    [profile, showNotice]
+  );
+
   const fetchRencontreInvitations = useCallback(async () => {
     const code = profile?.code;
     const sk = profile?.syncKey;
     if (!isOnline || !code) return;
+    lastInvitePollAtRef.current = Date.now();
     try {
       const res = await fetch(
         `/api/rencontre/invitations?code=${encodeURIComponent(code)}`,
-        { headers: buildApiHeaders(false, sk) }
+        { cache: 'no-store', headers: buildApiHeaders(false, sk) }
       );
       if (!res.ok) return;
       const data = (await res.json()) as {
         incoming?: FriendInvitation[];
         outgoing?: FriendInvitation[];
       };
-      setIncomingInvitations(Array.isArray(data.incoming) ? data.incoming : []);
-      setOutgoingInvitations(Array.isArray(data.outgoing) ? data.outgoing : []);
+      const nextIncoming = Array.isArray(data.incoming) ? data.incoming : [];
+      const nextOutgoing = Array.isArray(data.outgoing) ? data.outgoing : [];
+      setIncomingInvitations(nextIncoming);
+      setOutgoingInvitations(nextOutgoing);
+      for (const inv of nextIncoming) {
+        notifyIncomingFriendInvitation(inv);
+      }
     } catch {
       // ignore non-fatal network error
     }
-  }, [buildApiHeaders, isOnline, profile?.code, profile?.syncKey]);
+  }, [
+    buildApiHeaders,
+    isOnline,
+    notifyIncomingFriendInvitation,
+    profile?.code,
+    profile?.syncKey,
+  ]);
 
   useEffect(() => {
     if (isOnline && profile?.code) {
@@ -1073,18 +1183,31 @@ export default function App() {
 
   // Auto-destruct expired ephemeral messages
   useEffect(() => {
-    const hasEphemeral = messages.some((m) => Boolean(m.expiresAt));
-    if (!hasEphemeral) return;
-    const timer = window.setInterval(async () => {
-      const now = Date.now();
-      const expired = messages.filter((m) => m.expiresAt && m.expiresAt <= now);
+    const expiring = messages.filter((m) => Boolean(m.expiresAt));
+    if (expiring.length === 0) return;
+    const now = Date.now();
+    const soonestRemaining = Math.min(
+      ...expiring.map((m) => (m.expiresAt ?? now) - now)
+    );
+    const intervalMs = soonestRemaining <= 120_000 ? 1000 : 30_000;
+    const pruneExpiredMessages = async () => {
+      const currentNow = Date.now();
+      const expired = messages.filter(
+        (m) => m.expiresAt && m.expiresAt <= currentNow
+      );
       if (expired.length > 0) {
         for (const m of expired) {
           await deleteMessageById(m.id);
         }
         await reloadStore();
       }
-    }, 1000);
+    };
+    if (soonestRemaining <= 0) {
+      void pruneExpiredMessages();
+    }
+    const timer = window.setInterval(() => {
+      void pruneExpiredMessages();
+    }, intervalMs);
     return () => window.clearInterval(timer);
   }, [messages, reloadStore]);
 
@@ -1335,6 +1458,32 @@ export default function App() {
               attachmentSize: undefined,
               reactions: undefined,
               lockedCipher: undefined,
+              deletedOriginalText:
+                target.deletedOriginalText ??
+                (!target.deletedForEveryone && target.text
+                  ? target.text
+                  : undefined),
+              deletedOriginalPoll:
+                target.deletedOriginalPoll ??
+                (!target.deletedForEveryone ? target.poll : undefined),
+              deletedOriginalAttachmentType:
+                target.deletedOriginalAttachmentType ??
+                (!target.deletedForEveryone ? target.attachmentType : undefined),
+              deletedOriginalAttachmentData:
+                target.deletedOriginalAttachmentData ??
+                (!target.deletedForEveryone ? target.attachmentData : undefined),
+              deletedOriginalAttachmentName:
+                target.deletedOriginalAttachmentName ??
+                (!target.deletedForEveryone ? target.attachmentName : undefined),
+              deletedOriginalAttachmentMime:
+                target.deletedOriginalAttachmentMime ??
+                (!target.deletedForEveryone ? target.attachmentMime : undefined),
+              deletedOriginalAttachmentSize:
+                target.deletedOriginalAttachmentSize ??
+                (!target.deletedForEveryone ? target.attachmentSize : undefined),
+              deletedOriginalLockedCipher:
+                target.deletedOriginalLockedCipher ??
+                (!target.deletedForEveryone ? target.lockedCipher : undefined),
             });
             const existingContacts = await getAllContacts();
             const targetContact = existingContacts.find(
@@ -1508,6 +1657,14 @@ export default function App() {
               salt: payload.salt,
             };
           }
+        }
+
+        if (attachmentData && !isSafeAttachmentDataUrl(attachmentData)) {
+          attachmentType = undefined;
+          attachmentData = undefined;
+          attachmentName = undefined;
+          attachmentMime = undefined;
+          attachmentSize = undefined;
         }
 
         const resolvedSenderName = isGroupPayload
@@ -2701,13 +2858,8 @@ export default function App() {
             }
           } else if (parsed.type === 'friend:invite' && parsed.invitation) {
             const inv = parsed.invitation;
+            notifyIncomingFriendInvitation(inv, currentProfile);
             void fetchRencontreInvitationsRef.current();
-            if (inv.fromCode.toUpperCase() !== currentProfile.code.toUpperCase()) {
-              playNotifySound('message');
-              showNotice(
-                `Nouvelle invitation Rencontre de ${inv.fromName} (${inv.fromCode}).`
-              );
-            }
           } else if (parsed.type === 'friend:accepted' && parsed.contact) {
             const added = parsed.contact;
             void mergeSyncedAccountState({
@@ -2716,9 +2868,10 @@ export default function App() {
               statuses: [],
             }).then(() => reloadStoreRef.current());
             void fetchRencontreInvitationsRef.current();
-            playNotifySound('message');
-            showNotice(
-              `${added.name} (${added.code}) a été ajouté à votre répertoire !`
+            notifyAcceptedFriendContact(
+              added,
+              parsed.invitationId,
+              currentProfile
             );
           } else if (parsed.type === 'friend:updated') {
             void fetchRencontreInvitationsRef.current();
@@ -3355,7 +3508,12 @@ export default function App() {
               }
             }
           }
-          void fetchRencontreInvitations();
+          void fetchRencontreInvitationsRef.current();
+        } else if (
+          forceFullAccountSync ||
+          Date.now() - lastInvitePollAtRef.current >= (ecoMode ? 30_000 : 5_000)
+        ) {
+          void fetchRencontreInvitationsRef.current();
         }
 
         // Récupérer les statuts 24h (allégé en Mode Ultra-Éco : uniquement lors des synchros complètes)
@@ -3606,9 +3764,20 @@ export default function App() {
     try {
       const params = new URLSearchParams(window.location.search);
       const chatParam = params.get('chat');
+      const tabParam = params.get('tab');
+      let didConsumeUrlParam = false;
       if (chatParam && contacts.length > 0) {
         openChatByCode(chatParam);
         params.delete('chat');
+        didConsumeUrlParam = true;
+      } else if (tabParam === 'rencontre') {
+        setActiveTab('rencontre');
+        setMobileView('list');
+        setFocusInvitationsNonce((n) => n + 1);
+        params.delete('tab');
+        didConsumeUrlParam = true;
+      }
+      if (didConsumeUrlParam) {
         const cleaned = params.toString();
         window.history.replaceState(
           null,
@@ -3622,9 +3791,15 @@ export default function App() {
 
     if (!('serviceWorker' in navigator)) return;
     const handleSwMessage = (ev: MessageEvent) => {
-      const data = ev.data as { type?: string; chatCode?: string } | undefined;
+      const data = ev.data as
+        | { type?: string; chatCode?: string; tab?: string }
+        | undefined;
       if (data?.type === 'ondes:open-chat' && data.chatCode) {
         openChatByCode(data.chatCode);
+      } else if (data?.type === 'ondes:open-tab' && data.tab === 'rencontre') {
+        setActiveTab('rencontre');
+        setMobileView('list');
+        setFocusInvitationsNonce((n) => n + 1);
       }
     };
     navigator.serviceWorker.addEventListener('message', handleSwMessage);
@@ -3787,8 +3962,74 @@ export default function App() {
   }, [statuses, viewingAuthorCode]);
 
   useEffect(() => {
+    const prev = prevThreadMetaRef.current;
+    const lastId = threadMessages[threadMessages.length - 1]?.id ?? null;
+
+    if (prev.contactId !== selectedContactId) {
+      prevThreadMetaRef.current = {
+        contactId: selectedContactId,
+        count: threadMessages.length,
+        lastId,
+      };
+      setShowScrollToBottom(false);
+      setUnreadBelowCount(0);
+      window.requestAnimationFrame(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+      });
+      return;
+    }
+
+    const addedCount = threadMessages.length - prev.count;
+    if (addedCount > 0 && lastId && lastId !== prev.lastId) {
+      const lastMsg = threadMessages[threadMessages.length - 1];
+      const scroller = chatScrollRef.current;
+      const dist = scroller
+        ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
+        : 0;
+      if (lastMsg?.direction === 'outgoing' || dist <= 160) {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        setUnreadBelowCount(0);
+      } else {
+        setShowScrollToBottom(true);
+        setUnreadBelowCount((n) => n + addedCount);
+      }
+    }
+
+    prevThreadMetaRef.current = {
+      contactId: selectedContactId,
+      count: threadMessages.length,
+      lastId,
+    };
+  }, [threadMessages, selectedContactId]);
+
+  useEffect(() => {
+    if (!showThreadSearch || !threadSearchQuery.trim() || threadSearchMatches.length === 0) {
+      return;
+    }
+    setActiveSearchMatchIdx(0);
+    const firstId = threadSearchMatches[0];
+    const el = document.getElementById(`msg-${firstId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [showThreadSearch, threadSearchQuery, threadSearchMatches]);
+
+  const handleChatScroll = () => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const isNearBottom = distanceFromBottom <= 140;
+    setShowScrollToBottom(!isNearBottom);
+    if (isNearBottom) {
+      setUnreadBelowCount(0);
+    }
+  };
+
+  const scrollToBottomOfChat = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [threadMessages.length, selectedContactId]);
+    setShowScrollToBottom(false);
+    setUnreadBelowCount(0);
+  };
 
   const buildCapsuleForMessage = async (
     msg: ChatMessage,
@@ -4181,7 +4422,8 @@ export default function App() {
       replyQuote,
       attachment: draftAttachment,
       isSecret: composerMode === 'secret',
-      selfDestructSec: composerMode === 'ephemeral' ? 30 : undefined,
+      selfDestructSec:
+        composerMode === 'ephemeral' ? ephemeralDurationSec : undefined,
       clearComposer: true,
     });
   };
@@ -7048,7 +7290,7 @@ export default function App() {
     try {
       const res = await fetch('/api/shorts/resolve', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildApiHeaders(true, profile?.syncKey),
         body: JSON.stringify({
           url,
           addedByCode: profile?.code,
@@ -7646,6 +7888,10 @@ export default function App() {
     if (!file) return;
     try {
       const attachment = await fileToAttachment(file, { ecoMode });
+      if (!isSafeAttachmentDataUrl(attachment.data)) {
+        showNotice('Ce type de fichier actif n’est pas autorisé pour des raisons de sécurité.');
+        return;
+      }
       setDraftAttachment(attachment);
     } catch (err) {
       showNotice(
@@ -8561,6 +8807,7 @@ export default function App() {
               onNotify={showNotice}
               isOwnerAccount={isOwnerAccount}
               onOwnerRemoveFromRencontre={handleOwnerRemoveFromRencontre}
+              focusInvitationsNonce={focusInvitationsNonce}
             />
           ) : activeTab === 'directory' && profile ? (
             <DirectoryView
@@ -8975,7 +9222,13 @@ export default function App() {
                         setThreadSearchQuery(e.target.value);
                         setActiveSearchMatchIdx(0);
                       }}
-                      placeholder="Rechercher dans cette conversation…"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && threadSearchMatches.length > 0) {
+                          e.preventDefault();
+                          handleJumpToSearchMatch(e.shiftKey ? -1 : 1);
+                        }
+                      }}
+                      placeholder="Rechercher un mot ou message…"
                       className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-9 pr-3 text-xs text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
                     />
                   </div>
@@ -9058,45 +9311,133 @@ export default function App() {
               )}
 
               {/* Message Feed */}
-              <div className="relative z-0 flex-1 overflow-y-auto px-4 sm:px-6 py-5">
-                <div className="mx-auto max-w-3xl space-y-4">
-                  {threadMessages.length === 0 ? (
-                    <div className="mx-auto max-w-md rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-6 sm:p-8 text-center shadow-xs my-8">
-                      <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                        Aucun message avec {selectedContact.name}
-                      </p>
-                      <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                        Écrivez un message, dessinez un croquis, joignez un fichier ou enregistrez un vocal ci-dessous.
-                      </p>
-                    </div>
-                  ) : (
-                    threadMessages.map((msg) => (
-                      <MessageBubble
-                        key={msg.id}
-                        message={msg}
-                        myCode={profile?.code ?? ''}
-                        isGroup={Boolean(selectedContact.isGroup)}
-                        ecoMode={ecoMode}
-                        isPinned={selectedContact.pinnedMessageId === msg.id}
-                        searchQuery={showThreadSearch ? threadSearchQuery : undefined}
-                        onShareAsQR={handleShareMessageAsQR}
-                        onUnlockEncrypted={handleUnlockEncrypted}
-                        onReply={(m) => {
-                          setEditingMessage(null);
-                          setReplyingTo(m);
-                        }}
-                        onToggleReaction={handleToggleReaction}
-                        onTogglePin={handleTogglePinMessage}
-                        onJumpToMessage={handleJumpToMessage}
-                        onStartSelfDestruct={handleStartSelfDestruct}
-                        onVotePoll={handleVotePoll}
-                        onEdit={handleStartEditMessage}
-                        onDeleteForEveryone={handleDeleteMessageForEveryone}
-                      />
-                    ))
-                  )}
-                  <div ref={messagesEndRef} />
+              <div className="relative flex-1 min-h-0 flex flex-col">
+                <div
+                  ref={chatScrollRef}
+                  onScroll={handleChatScroll}
+                  className="relative z-0 flex-1 overflow-y-auto px-4 sm:px-6 py-5"
+                >
+                  <div className="mx-auto max-w-3xl space-y-4">
+                    {threadMessages.length === 0 ? (
+                      <div className="mx-auto max-w-md rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-6 sm:p-8 text-center shadow-xs my-8">
+                        <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                          Aucun message avec {selectedContact.name}
+                        </p>
+                        <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                          Écrivez un message, dessinez un croquis, joignez un fichier ou enregistrez un vocal ci-dessous.
+                        </p>
+                      </div>
+                    ) : (
+                      threadMessages.map((msg, idx) => {
+                        const msgDate = new Date(msg.createdAt);
+                        const prevDate =
+                          idx > 0 ? new Date(threadMessages[idx - 1].createdAt) : null;
+                        const showDaySeparator =
+                          idx === 0 ||
+                          !prevDate ||
+                          msgDate.getFullYear() !== prevDate.getFullYear() ||
+                          msgDate.getMonth() !== prevDate.getMonth() ||
+                          msgDate.getDate() !== prevDate.getDate();
+
+                        let dayLabel = '';
+                        if (showDaySeparator) {
+                          const nowDate = new Date();
+                          const todayMidnight = new Date(
+                            nowDate.getFullYear(),
+                            nowDate.getMonth(),
+                            nowDate.getDate()
+                          ).getTime();
+                          const msgMidnight = new Date(
+                            msgDate.getFullYear(),
+                            msgDate.getMonth(),
+                            msgDate.getDate()
+                          ).getTime();
+                          const diffDays = Math.round(
+                            (todayMidnight - msgMidnight) / (1000 * 60 * 60 * 24)
+                          );
+                          if (diffDays === 0) {
+                            dayLabel = 'Aujourd’hui';
+                          } else if (diffDays === 1) {
+                            dayLabel = 'Hier';
+                          } else {
+                            const formatted = new Intl.DateTimeFormat('fr-FR', {
+                              weekday: 'long',
+                              day: 'numeric',
+                              month: 'long',
+                              ...(msgDate.getFullYear() !== nowDate.getFullYear()
+                                ? { year: 'numeric' as const }
+                                : {}),
+                            }).format(msgDate);
+                            dayLabel =
+                              formatted.charAt(0).toUpperCase() + formatted.slice(1);
+                          }
+                        }
+
+                        return (
+                          <React.Fragment key={msg.id}>
+                            {showDaySeparator && (
+                              <div className="my-3 flex items-center gap-3">
+                                <span className="h-px flex-1 bg-slate-200/80 dark:bg-slate-800/90" />
+                                <span className="rounded-full border border-slate-200/90 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/90 px-3 py-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 shadow-2xs">
+                                  {dayLabel}
+                                </span>
+                                <span className="h-px flex-1 bg-slate-200/80 dark:bg-slate-800/90" />
+                              </div>
+                            )}
+                            <MessageBubble
+                              message={msg}
+                              myCode={profile?.code ?? ''}
+                              isGroup={Boolean(selectedContact.isGroup)}
+                              ecoMode={ecoMode}
+                              isPinned={selectedContact.pinnedMessageId === msg.id}
+                              isActiveSearchMatch={Boolean(
+                                showThreadSearch &&
+                                  threadSearchQuery.trim() &&
+                                  threadSearchMatches[activeSearchMatchIdx] === msg.id
+                              )}
+                              canRevealDeleted={Boolean(
+                                isPremiumCertified && msg.direction !== 'outgoing'
+                              )}
+                              searchQuery={showThreadSearch ? threadSearchQuery : undefined}
+                              onShareAsQR={handleShareMessageAsQR}
+                              onUnlockEncrypted={handleUnlockEncrypted}
+                              onReply={(m) => {
+                                setEditingMessage(null);
+                                setReplyingTo(m);
+                              }}
+                              onToggleReaction={handleToggleReaction}
+                              onTogglePin={handleTogglePinMessage}
+                              onJumpToMessage={handleJumpToMessage}
+                              onStartSelfDestruct={handleStartSelfDestruct}
+                              onVotePoll={handleVotePoll}
+                              onEdit={handleStartEditMessage}
+                              onDeleteForEveryone={handleDeleteMessageForEveryone}
+                            />
+                          </React.Fragment>
+                        );
+                      })
+                    )}
+                    <div ref={messagesEndRef} />
+                  </div>
                 </div>
+
+                {showScrollToBottom && threadMessages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={scrollToBottomOfChat}
+                    aria-label="Revenir en bas de la discussion"
+                    title="Revenir aux derniers messages"
+                    className="absolute bottom-4 right-4 sm:right-6 z-20 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3.5 py-2 text-xs font-semibold text-teal-700 dark:text-teal-300 shadow-lg hover:bg-teal-50 dark:hover:bg-slate-800 transition-all active:scale-95"
+                  >
+                    <ArrowDown className="h-4 w-4 shrink-0" />
+                    <span className="hidden sm:inline">Bas</span>
+                    {unreadBelowCount > 0 && (
+                      <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-teal-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                        {unreadBelowCount > 99 ? '99+' : unreadBelowCount}
+                      </span>
+                    )}
+                  </button>
+                )}
               </div>
 
               {/* Responsive Composer Dock */}
@@ -9157,7 +9498,7 @@ export default function App() {
                   )}
 
                   {composerMode !== 'normal' && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
                       <span className="inline-flex items-center gap-1.5 font-medium">
                         {composerMode === 'secret' ? (
                           <>
@@ -9167,17 +9508,41 @@ export default function App() {
                         ) : (
                           <>
                             <Flame className="h-3.5 w-3.5" />
-                            Mode Éphémère actif : disparaît automatiquement après 30 secondes
+                            Mode Éphémère ({formatEphemeralDurationLabel(ephemeralDurationSec)}) : suppression automatique
                           </>
                         )}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setComposerMode('normal')}
-                        className="text-[11px] font-semibold hover:underline"
-                      >
-                        Désactiver
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {composerMode === 'ephemeral' &&
+                          (
+                            [
+                              { sec: 86400, label: '1j' },
+                              { sec: 604800, label: '7j' },
+                              { sec: 2592000, label: '30j' },
+                              { sec: 30, label: '30s' },
+                            ] as Array<{ sec: EphemeralDurationSec; label: string }>
+                          ).map((opt) => (
+                            <button
+                              key={opt.sec}
+                              type="button"
+                              onClick={() => setEphemeralDurationSec(opt.sec)}
+                              className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                                ephemeralDurationSec === opt.sec
+                                  ? 'bg-amber-600 text-white'
+                                  : 'bg-amber-100/80 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 hover:bg-amber-200/80'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        <button
+                          type="button"
+                          onClick={() => setComposerMode('normal')}
+                          className="ml-1 text-[11px] font-semibold hover:underline"
+                        >
+                          Désactiver
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -9280,6 +9645,7 @@ export default function App() {
                       <ComposerToolsPopover
                         anchorRef={composerToolsBtnRef}
                         composerMode={composerMode}
+                        ephemeralDurationSec={ephemeralDurationSec}
                         canSendQr={Boolean(draftText.trim() && !draftAttachment)}
                         onImagePick={handleImagePick}
                         onVideoPick={handleVideoPick}
@@ -9288,6 +9654,9 @@ export default function App() {
                         onOpenSketch={() => setShowSketchPad(true)}
                         onToggleMode={(mode) =>
                           setComposerMode((m) => (m === mode ? 'normal' : mode))
+                        }
+                        onSelectEphemeralDuration={(sec) =>
+                          setEphemeralDurationSec(sec)
                         }
                         onSendQr={() => void handleSendMessage('qr')}
                         onClose={() => setShowComposerTools(false)}

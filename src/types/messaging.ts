@@ -141,6 +141,8 @@ export interface MessageDeleteEvent {
   deletedAt?: number;
 }
 
+export type EphemeralDurationSec = 30 | 86400 | 604800 | 2592000;
+
 export interface ChatMessage {
   id: string;
   contactId: string;
@@ -173,6 +175,18 @@ export interface ChatMessage {
   poll?: PollData;
   editedAt?: number;
   deletedForEveryone?: boolean;
+  deletedOriginalText?: string;
+  deletedOriginalPoll?: PollData;
+  deletedOriginalAttachmentType?: AttachmentType;
+  deletedOriginalAttachmentData?: string;
+  deletedOriginalAttachmentName?: string;
+  deletedOriginalAttachmentMime?: string;
+  deletedOriginalAttachmentSize?: number;
+  deletedOriginalLockedCipher?: {
+    ciphertext: string;
+    iv: string;
+    salt: string;
+  };
   groupCode?: string;
   groupName?: string;
   groupMembers?: GroupMember[];

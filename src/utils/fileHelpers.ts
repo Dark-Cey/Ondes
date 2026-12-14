@@ -29,6 +29,57 @@ export function extractMimeFromDataUrl(dataUrl: string): string {
   return match?.[1] ?? 'application/octet-stream';
 }
 
+const BLOCKED_ACTIVE_MIME_PATTERN =
+  /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|application\/javascript|text\/javascript|application\/x-javascript|text\/vbscript|application\/x-msdownload|application\/x-sh)/i;
+
+export function isSafeAttachmentDataUrl(dataUrl?: string | null): boolean {
+  if (!dataUrl || typeof dataUrl !== 'string') return false;
+  const trimmed = dataUrl.trim();
+  if (!trimmed.startsWith('data:')) return false;
+  const mime = extractMimeFromDataUrl(trimmed).split(';')[0].trim().toLowerCase();
+  if (!mime || BLOCKED_ACTIVE_MIME_PATTERN.test(mime)) {
+    return false;
+  }
+  return true;
+}
+
+export function isSafeHttpsUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function formatEphemeralDurationLabel(seconds: number): string {
+  if (seconds >= 2592000) return '30 jours';
+  if (seconds >= 604800) return '7 jours';
+  if (seconds >= 86400) return '1 jour';
+  if (seconds >= 3600) return `${Math.round(seconds / 3600)}h`;
+  if (seconds >= 60) return `${Math.round(seconds / 60)} min`;
+  return `${seconds}s`;
+}
+
+export function formatRemainingEphemeral(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s >= 86400) {
+    const days = Math.ceil(s / 86400);
+    return `${days}j`;
+  }
+  if (s >= 3600) {
+    const hours = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    return mins > 0 ? `${hours}h${String(mins).padStart(2, '0')}` : `${hours}h`;
+  }
+  if (s >= 60) {
+    const mins = Math.floor(s / 60);
+    return `${mins}m`;
+  }
+  return `${s}s`;
+}
+
 export function inferAudioMime(name?: string, mime?: string): string {
   const cleanMime = (mime ?? '').split(';')[0].trim().toLowerCase();
   if (

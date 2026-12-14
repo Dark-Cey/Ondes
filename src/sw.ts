@@ -149,7 +149,15 @@ interface OndesPushPayload {
   body?: string;
   tag?: string;
   url?: string;
-  type?: 'message' | 'call' | 'group_call' | 'certification' | 'test' | 'urgent';
+  type?:
+    | 'message'
+    | 'invite'
+    | 'friend_accept'
+    | 'call'
+    | 'group_call'
+    | 'certification'
+    | 'test'
+    | 'urgent';
 }
 
 function sanitizeLocalUrl(raw?: string): string {
@@ -203,8 +211,12 @@ swSelf.addEventListener('push', (rawEv) => {
       }
 
       const isUrgent = payload.type === 'urgent';
+      const isInvite = payload.type === 'invite';
       const isHighPriority =
-        isUrgent || payload.type === 'call' || payload.type === 'group_call';
+        isUrgent ||
+        isInvite ||
+        payload.type === 'call' ||
+        payload.type === 'group_call';
       await swSelf.registration.showNotification(payload.title || 'Ondes', {
         body: payload.body || 'Nouveau message sur Ondes.',
         icon: '/pwa-192x192.png',
@@ -228,7 +240,9 @@ swSelf.addEventListener('notificationclick', (rawEv) => {
   ev.notification.close();
   const targetPath = sanitizeLocalUrl(ev.notification.data?.url);
   const fullTargetUrl = new URL(targetPath, swSelf.location.origin).toString();
-  const chatParam = new URL(fullTargetUrl).searchParams.get('chat');
+  const parsedTargetUrl = new URL(fullTargetUrl);
+  const chatParam = parsedTargetUrl.searchParams.get('chat');
+  const tabParam = parsedTargetUrl.searchParams.get('tab');
 
   ev.waitUntil(
     (async () => {
@@ -241,6 +255,8 @@ swSelf.addEventListener('notificationclick', (rawEv) => {
         await client.focus();
         if (chatParam) {
           client.postMessage({ type: 'ondes:open-chat', chatCode: chatParam });
+        } else if (tabParam) {
+          client.postMessage({ type: 'ondes:open-tab', tab: tabParam });
         }
         return;
       }

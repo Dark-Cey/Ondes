@@ -723,6 +723,50 @@ export async function mergeSyncedAccountState(data: {
         existing.deletedForEveryone || remote.deletedForEveryone
       );
       if (nextDeleted) {
+        const preservedText =
+          existing.deletedOriginalText ??
+          remote.deletedOriginalText ??
+          (!existing.deletedForEveryone && existing.text
+            ? existing.text
+            : !remote.deletedForEveryone && remote.text
+            ? remote.text
+            : undefined);
+        const preservedPoll =
+          existing.deletedOriginalPoll ??
+          remote.deletedOriginalPoll ??
+          (!existing.deletedForEveryone ? existing.poll : undefined) ??
+          (!remote.deletedForEveryone ? remote.poll : undefined);
+        const preservedAttType =
+          existing.deletedOriginalAttachmentType ??
+          remote.deletedOriginalAttachmentType ??
+          (!existing.deletedForEveryone ? existing.attachmentType : undefined) ??
+          (!remote.deletedForEveryone ? remote.attachmentType : undefined);
+        const preservedAttData =
+          existing.deletedOriginalAttachmentData ??
+          remote.deletedOriginalAttachmentData ??
+          (!existing.deletedForEveryone ? existing.attachmentData : undefined) ??
+          (!remote.deletedForEveryone ? remote.attachmentData : undefined);
+        const preservedAttName =
+          existing.deletedOriginalAttachmentName ??
+          remote.deletedOriginalAttachmentName ??
+          (!existing.deletedForEveryone ? existing.attachmentName : undefined) ??
+          (!remote.deletedForEveryone ? remote.attachmentName : undefined);
+        const preservedAttMime =
+          existing.deletedOriginalAttachmentMime ??
+          remote.deletedOriginalAttachmentMime ??
+          (!existing.deletedForEveryone ? existing.attachmentMime : undefined) ??
+          (!remote.deletedForEveryone ? remote.attachmentMime : undefined);
+        const preservedAttSize =
+          existing.deletedOriginalAttachmentSize ??
+          remote.deletedOriginalAttachmentSize ??
+          (!existing.deletedForEveryone ? existing.attachmentSize : undefined) ??
+          (!remote.deletedForEveryone ? remote.attachmentSize : undefined);
+        const preservedCipher =
+          existing.deletedOriginalLockedCipher ??
+          remote.deletedOriginalLockedCipher ??
+          (!existing.deletedForEveryone ? existing.lockedCipher : undefined) ??
+          (!remote.deletedForEveryone ? remote.lockedCipher : undefined);
+
         messageById.set(remote.id, {
           ...existing,
           contactId: matchedContact.id,
@@ -736,6 +780,14 @@ export async function mergeSyncedAccountState(data: {
           attachmentSize: undefined,
           reactions: undefined,
           lockedCipher: undefined,
+          deletedOriginalText: preservedText,
+          deletedOriginalPoll: preservedPoll,
+          deletedOriginalAttachmentType: preservedAttType,
+          deletedOriginalAttachmentData: preservedAttData,
+          deletedOriginalAttachmentName: preservedAttName,
+          deletedOriginalAttachmentMime: preservedAttMime,
+          deletedOriginalAttachmentSize: preservedAttSize,
+          deletedOriginalLockedCipher: preservedCipher,
         });
       } else {
         const nextStatus =

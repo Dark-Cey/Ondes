@@ -722,6 +722,10 @@ function parseCloudBackupData(data: {
           editedAt:
             typeof raw.editedAt === 'number' ? raw.editedAt : undefined,
           deletedForEveryone: Boolean(raw.deletedForEveryone),
+          deletedOriginalText:
+            typeof raw.deletedOriginalText === 'string' && raw.deletedOriginalText
+              ? raw.deletedOriginalText
+              : undefined,
           groupCode: typeof raw.groupCode === 'string' ? raw.groupCode : undefined,
           groupName: typeof raw.groupName === 'string' ? raw.groupName : undefined,
           groupMembers: Array.isArray(raw.groupMembers)
@@ -829,6 +833,57 @@ function mergeContactsAndMessagesForCloud(
         attachmentName: isDeleted ? undefined : prev.attachmentName ?? m.attachmentName,
         attachmentMime: isDeleted ? undefined : prev.attachmentMime ?? m.attachmentMime,
         attachmentSize: isDeleted ? undefined : prev.attachmentSize ?? m.attachmentSize,
+        deletedOriginalText: isDeleted
+          ? prev.deletedOriginalText ??
+            m.deletedOriginalText ??
+            (!prev.deletedForEveryone && prev.text
+              ? prev.text
+              : !m.deletedForEveryone && m.text
+              ? m.text
+              : undefined)
+          : undefined,
+        deletedOriginalPoll: isDeleted
+          ? prev.deletedOriginalPoll ??
+            m.deletedOriginalPoll ??
+            (!prev.deletedForEveryone ? prev.poll : undefined) ??
+            (!m.deletedForEveryone ? m.poll : undefined)
+          : undefined,
+        deletedOriginalAttachmentType: isDeleted
+          ? prev.deletedOriginalAttachmentType ??
+            m.deletedOriginalAttachmentType ??
+            (!prev.deletedForEveryone ? prev.attachmentType : undefined) ??
+            (!m.deletedForEveryone ? m.attachmentType : undefined)
+          : undefined,
+        deletedOriginalAttachmentData: isDeleted
+          ? prev.deletedOriginalAttachmentData ??
+            m.deletedOriginalAttachmentData ??
+            (!prev.deletedForEveryone ? prev.attachmentData : undefined) ??
+            (!m.deletedForEveryone ? m.attachmentData : undefined)
+          : undefined,
+        deletedOriginalAttachmentName: isDeleted
+          ? prev.deletedOriginalAttachmentName ??
+            m.deletedOriginalAttachmentName ??
+            (!prev.deletedForEveryone ? prev.attachmentName : undefined) ??
+            (!m.deletedForEveryone ? m.attachmentName : undefined)
+          : undefined,
+        deletedOriginalAttachmentMime: isDeleted
+          ? prev.deletedOriginalAttachmentMime ??
+            m.deletedOriginalAttachmentMime ??
+            (!prev.deletedForEveryone ? prev.attachmentMime : undefined) ??
+            (!m.deletedForEveryone ? m.attachmentMime : undefined)
+          : undefined,
+        deletedOriginalAttachmentSize: isDeleted
+          ? prev.deletedOriginalAttachmentSize ??
+            m.deletedOriginalAttachmentSize ??
+            (!prev.deletedForEveryone ? prev.attachmentSize : undefined) ??
+            (!m.deletedForEveryone ? m.attachmentSize : undefined)
+          : undefined,
+        deletedOriginalLockedCipher: isDeleted
+          ? prev.deletedOriginalLockedCipher ??
+            m.deletedOriginalLockedCipher ??
+            (!prev.deletedForEveryone ? prev.lockedCipher : undefined) ??
+            (!m.deletedForEveryone ? m.lockedCipher : undefined)
+          : undefined,
         senderPremium: Boolean(prev.senderPremium || m.senderPremium),
       });
     }
@@ -936,6 +991,10 @@ function buildCompactBackupPayload(
       : null,
     editedAt: m.editedAt ?? null,
     deletedForEveryone: Boolean(m.deletedForEveryone),
+    deletedOriginalText:
+      m.deletedForEveryone && m.deletedOriginalText
+        ? m.deletedOriginalText.slice(0, 400)
+        : null,
     groupCode: m.groupCode ?? null,
     groupName: m.groupName ? m.groupName.slice(0, 48) : null,
     groupMembers: null,

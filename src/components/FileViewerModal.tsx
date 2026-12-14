@@ -8,6 +8,7 @@ import {
   formatBytes,
   inferAudioMime,
   inferVideoMime,
+  isSafeAttachmentDataUrl,
   isTextReadableFile,
 } from '../utils/fileHelpers';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
@@ -30,47 +31,56 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
   onClose,
 }) => {
   const [blobUrl, setBlobUrl] = useState<string>('');
+  const isSafeData = isSafeAttachmentDataUrl(attachmentData);
 
   const fileName = attachmentName || 'piece-jointe';
+  const rawExtractedMime = extractMimeFromDataUrl(attachmentData).toLowerCase();
   const effectiveMime =
     attachmentType === 'audio'
       ? inferAudioMime(
           fileName,
-          attachmentMime || extractMimeFromDataUrl(attachmentData)
+          attachmentMime || rawExtractedMime
         )
       : attachmentType === 'video'
       ? inferVideoMime(
           fileName,
-          attachmentMime || extractMimeFromDataUrl(attachmentData)
+          attachmentMime || rawExtractedMime
         )
-      : attachmentMime || extractMimeFromDataUrl(attachmentData);
+      : attachmentMime || rawExtractedMime;
 
   useEffect(() => {
+    if (!isSafeData) {
+      setBlobUrl('');
+      return undefined;
+    }
     try {
-      const blob = dataUrlToBlob(attachmentData);
+      const safeMimeForBlob =
+        rawExtractedMime === 'application/pdf'
+          ? 'application/pdf'
+          : effectiveMime;
+      const blob = dataUrlToBlob(attachmentData, safeMimeForBlob);
       const url = URL.createObjectURL(blob);
       setBlobUrl(url);
       return () => {
         URL.revokeObjectURL(url);
       };
     } catch {
-      setBlobUrl(attachmentData);
+      setBlobUrl('');
       return undefined;
     }
-  }, [attachmentData]);
+  }, [attachmentData, effectiveMime, isSafeData, rawExtractedMime]);
 
   const textPreview = useMemo(() => {
-    if (!isTextReadableFile(effectiveMime, fileName)) return null;
+    if (!isSafeData || !isTextReadableFile(effectiveMime, fileName)) return null;
     try {
       return decodeTextFromDataUrl(attachmentData);
     } catch {
       return null;
     }
-  }, [attachmentData, effectiveMime, fileName]);
+  }, [attachmentData, effectiveMime, fileName, isSafeData]);
 
-  const isPdf =
-    effectiveMime === 'application/pdf' ||
-    fileName.toLowerCase().endsWith('.pdf');
+  // N'autoriser l'aperçu PDF intégré que si le contenu réel est bien application/pdf (jamais HTML/SVG renommé en .pdf)
+  const isPdf = rawExtractedMime === 'application/pdf';
   const isVideo = effectiveMime.startsWith('video/');
 
   return (
@@ -97,7 +107,7 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {blobUrl && (
+            {isSafeData && blobUrl && (
               <a
                 href={blobUrl}
                 download={fileName}
@@ -119,6 +129,18 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50 dark:bg-slate-950">
+          {!isSafeData ? (
+            <div className="mx-auto max-w-md rounded-2xl border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 p-8 text-center space-y-2">
+              <FileText className="mx-auto h-10 w-10 text-rose-600 dark:text-rose-400" />
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Fichier bloqué par sécurité
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Ce format de fichier n’est pas autorisé à s’ouvrir dans l’application.
+              </p>
+            </div>
+          ) : (
+            <>
           {attachmentType === 'image' && (
             <div className="flex items-center justify-center">
               <img
@@ -148,6 +170,7 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
               <iframe
                 src={blobUrl}
                 title={fileName}
+                sandbox=""
                 className="h-full w-full"
               />
             </div>
@@ -186,6 +209,8 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
                 </p>
               </div>
             )}
+            </>
+          )}
         </div>
       </div>
     </div>

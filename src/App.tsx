@@ -10300,8 +10300,14 @@ export default function App() {
               pendingCount={pendingMessages.length}
               isOnline={isOnline}
               isPremiumCertified={isPremiumCertified}
-              onOpenPremium={() => setShowPremiumModal(true)}
-              onOpenScanner={() => setShowScanner(true)}
+              onOpenPremium={() => {
+                setShowSarceyOverlay(false);
+                setShowPremiumModal(true);
+              }}
+              onOpenScanner={() => {
+                setShowSarceyOverlay(false);
+                setShowScanner(true);
+              }}
               onClose={() => setShowSarceyOverlay(false)}
             />
           </div>

@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import crypto from 'crypto';
 import dns from 'dns';
 import express from 'express';
@@ -7417,6 +7417,142 @@ async function startServer() {
     res.json({ ok: true, id: shortId, likes: entry.likes, reactions: entry.reactions });
   });
 
+  let sharedGeminiClient: GoogleGenAI | null = null;
+  let sharedGeminiKey = '';
+  const getGeminiClient = (apiKey: string): GoogleGenAI => {
+    if (!sharedGeminiClient || sharedGeminiKey !== apiKey) {
+      sharedGeminiKey = apiKey;
+      sharedGeminiClient = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+    }
+    return sharedGeminiClient;
+  };
+
+  const withTimeout = async <T,>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    label: string
+  ): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`TIMEOUT:${label}`));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  const parseGeminiErrorInfo = (err: unknown): {
+    status: number;
+    retryable: boolean;
+    clientMessage: string;
+  } => {
+    const rawMsg =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+        ? err
+        : JSON.stringify(err ?? '');
+    const upper = rawMsg.toUpperCase();
+    const numericStatus =
+      typeof (err as { status?: unknown })?.status === 'number'
+        ? ((err as { status: number }).status)
+        : 0;
+
+    if (
+      numericStatus === 400 &&
+      (upper.includes('API_KEY') || upper.includes('API KEY'))
+    ) {
+      return {
+        status: 400,
+        retryable: false,
+        clientMessage:
+          'Clé API Gemini invalide. Vérifiez la clé configurée dans Settings > Secrets.',
+      };
+    }
+    if (numericStatus === 403 || upper.includes('PERMISSION_DENIED')) {
+      return {
+        status: 403,
+        retryable: false,
+        clientMessage:
+          'Accès refusé par le service Gemini. Vérifiez les permissions de la clé dans Settings > Secrets.',
+      };
+    }
+    if (numericStatus === 429 || upper.includes('RESOURCE_EXHAUSTED')) {
+      return {
+        status: 429,
+        retryable: true,
+        clientMessage:
+          'Quota Gemini temporairement atteint. Patientez quelques secondes ou vérifiez votre clé dans Settings > Secrets.',
+      };
+    }
+    if (
+      numericStatus === 503 ||
+      numericStatus === 500 ||
+      numericStatus === 502 ||
+      numericStatus === 504 ||
+      upper.includes('UNAVAILABLE') ||
+      upper.includes('HIGH DEMAND') ||
+      upper.includes('TIMEOUT:') ||
+      upper.includes('ECONNRESET') ||
+      upper.includes('FETCH FAILED')
+    ) {
+      return {
+        status: 503,
+        retryable: true,
+        clientMessage:
+          'Le service assistant est momentanément très sollicité. Réessayez dans un instant.',
+      };
+    }
+    return {
+      status: 500,
+      retryable: true,
+      clientMessage: 'Le service assistant est temporairement indisponible.',
+    };
+  };
+
+  const buildGeminiContents = (
+    history: Array<{ role?: string; text?: string }> | undefined,
+    userMessage: string
+  ): Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> => {
+    const turns: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+    if (Array.isArray(history)) {
+      for (const h of history.slice(-10)) {
+        const text = typeof h?.text === 'string' ? h.text.trim().slice(0, 1200) : '';
+        if (!text) continue;
+        const role: 'user' | 'model' = h.role === 'assistant' ? 'model' : 'user';
+        if (turns.length === 0 && role === 'model') continue;
+        const last = turns[turns.length - 1];
+        if (last && last.role === role) {
+          last.parts[0].text = `${last.parts[0].text}\n${text}`;
+        } else {
+          turns.push({ role, parts: [{ text }] });
+        }
+      }
+    }
+    const last = turns[turns.length - 1];
+    if (last && last.role === 'user') {
+      if (last.parts[0].text.trim() !== userMessage.trim()) {
+        last.parts[0].text = `${last.parts[0].text}\n${userMessage}`;
+      }
+    } else {
+      turns.push({ role: 'user', parts: [{ text: userMessage }] });
+    }
+    return turns;
+  };
+
   app.post('/api/assistant', async (req, res) => {
     const body = req.body as {
       message?: string;
@@ -7436,7 +7572,7 @@ async function startServer() {
     }
     const userMessage = rawMessage.slice(0, 2000);
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       res.status(503).json({
         error:
@@ -7462,29 +7598,7 @@ async function startServer() {
         ? Math.max(0, Math.round(body.pendingCount))
         : 0;
 
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-
-      const historyText = Array.isArray(body.history)
-        ? body.history
-            .slice(-10)
-            .map(
-              (h) =>
-                `${h.role === 'user' ? 'Utilisateur' : 'Sarcey Assistant'}: ${String(
-                  h.text ?? ''
-                ).slice(0, 1000)}`
-            )
-            .join('\n')
-        : '';
-
-      const systemInstruction = `Tu es Sarcey Assistant, l'assistant officiel intégré à l'application de messagerie "Ondes".
+    const systemInstruction = `Tu es Sarcey Assistant, l'assistant officiel intégré à l'application de messagerie "Ondes".
 Tu aides les utilisateurs en français de manière claire, chaleureuse, concise et pratique (3 à 6 phrases ou étapes numérotées max ; mets les noms de boutons importants en **gras**).
 Ne révèle jamais de mot de passe secret interne ni de détails techniques serveur.
 
@@ -7495,84 +7609,187 @@ Règles de conversation obligatoires :
 Fonctionnalités actuelles d'Ondes à connaître :
 - Connexion & compte unique : connexion par **Google**, **e-mail + mot de passe**, ou **numéro de téléphone + mot de passe** (indicatif Congo **+242** pris en charge directement, ex. 06 123 45 67). Chaque compte possède un identifiant **OND-XXXX** et un nom unique.
 - Répertoire OND & Chats : onglet **Répertoire** pour enregistrer ses contacts **OND-XXXX** (nom, code, note) et retrouver la liste de ses contacts OND directement dans l'onglet **Chats** pour démarrer une discussion en un clic.
-- Espace Rencontre : onglet **Rencontre** réunissant tous les utilisateurs Ondes dans un même espace de recherche (par **nom** ou **code OND-XXXX**), avec envoi d'invitation et **ajout automatique dans le Répertoire** des deux comptes dès acceptation.
+- Navigation & recherche dans les discussions : bouton **Rechercher** (icône loupe) dans l'en-tête d'une discussion pour retrouver n'importe quel mot avec navigation entre résultats, **séparateurs de date** automatiques entre les jours (*Aujourd'hui*, *Hier*, etc.), et bouton flottant **Revenir en bas** lorsqu'on remonte dans l'historique.
+- Messages éphémères & secrets : minuteur d'auto-destruction configurable dans la barre d'envoi (**30 secondes**, **1 jour**, **7 jours** ou **30 jours**), messages secrets floutés, réactions, citations, édition et suppression.
+- Espace Rencontre : onglet **Rencontre** réunissant tous les utilisateurs Ondes dans un même espace de recherche (par **nom** ou **code OND-XXXX**), avec envoi d'invitation, notifications en temps réel et **ajout automatique dans le Répertoire** des deux comptes dès acceptation.
 - Ondes Premium & badge certifié : affiche un badge bleu certifié à côté du nom et débloque la **création de groupes de chat**, le **lancement d'appels audio et vidéo groupés** (les membres invités non certifiés peuvent toutefois rejoindre un appel de groupe actif) et la **personnalisation complète du thème de l'application** (6 thèmes dont Océan Azur, Indigo Royal, Ambre Doré, Corail Rubis, Graphite). Activation via **Premium** : paiement **Mobile Money de 1 500 FCFA/mois au +242 06 428 33 08** (avec référence de transaction) ou code d'activation réservé.
-- Appels & notifications : appels audio et vidéo en direct (1-à-1 et groupés), et notifications temps réel avec accusé de réception (icône **Cloche**) pour savoir dès que le destinataire reçoit un message ou appelle.
+- Appels & notifications : appels audio et vidéo en direct (1-à-1 et groupés), et notifications temps réel avec accusé de réception (icône **Cloche**) pour les messages, invitations d'amis et appels.
 - Messagerie hors ligne : **Capsules QR optiques** (« En QR » / « Scanner QR »), **tunnel P2P local WebRTC** sur le même Wi-Fi/hotspot (« P2P local »), et **file d'attente différée** (IndexedDB) qui synchronise tout automatiquement au retour d'internet.
-- Pièces jointes, dessin & studio vocal : images, **Dessin express** tactile, mémos vocaux WAV avec effets (**Normal, Grave, Aigu, Radio, Écho**) et vitesse (1×, 1.5×, 2×), documents jusqu'à 6 Mo, messages secrets floutés, auto-destruction 30s, réactions et citations.
+- Pièces jointes, dessin & studio vocal : images, **Dessin express** tactile, mémos vocaux WAV avec effets (**Normal, Grave, Aigu, Radio, Écho**) et vitesse (1×, 1.5×, 2×), documents jusqu'à 6 Mo.
 - Confidentialité & chiffrement : option **Chiffrement par phrase secrète (AES-256)** lors de la création/modification d'un contact (désactivée par défaut). Si un message affiche *« Message protégé par phrase secrète »*, l'expéditeur a activé une phrase secrète sur sa fiche contact : il faut saisir la même phrase pour déchiffrer ou lui demander de la désactiver dans la fiche contact.
 - Shorts TikTok, Statuts 24h & Actualisation : onglet **Shorts** (liens TikTok + vidéos locales hors ligne), bandeau **Statuts 24h** (texte, photo ou mémo vocal partageables aussi en QR, avec mentions J'aime par cœur) et bouton **Actualiser** pour forcer la synchronisation entre appareils.
-- Multi-appareils & installation : bouton **Installer l'app Ondes** (Android, iPhone, Windows, Mac) et liaison multi-appareils depuis **Mon profil**.
+- Multi-appareils & installation : bouton **Installer l'app Ondes** (Android, iPhone, Windows / Microsoft Store, Mac) et liaison multi-appareils depuis **Mon profil**.
 
 Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, Compte certifié Premium = ${certActive ? 'oui' : 'non'}, Messages en file d'attente = ${safePending}.`;
 
-      const prompt = historyText
-        ? `Historique récent :\n${historyText}\n\nNouvelle question de l'utilisateur :\n${userMessage}`
-        : userMessage;
+    const ai = getGeminiClient(apiKey);
+    const contents = buildGeminiContents(body.history, userMessage);
+    const attempts: Array<{
+      model: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
+      thinkingLevel?: ThinkingLevel;
+      delayMs: number;
+    }> = [
+      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
+      { model: 'gemini-3.5-flash-lite', delayMs: 250 },
+      { model: 'gemini-3.5-flash-lite', delayMs: 550 },
+    ];
 
-      if (body.stream === true) {
-        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-cache, no-transform');
-        res.setHeader('Connection', 'keep-alive');
-        res.flushHeaders?.();
+    if (body.stream === true) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
 
-        let fullText = '';
+      let clientClosed = false;
+      res.on('close', () => {
+        clientClosed = true;
+      });
+
+      let fullText = '';
+      let lastErrorInfo: {
+        status: number;
+        retryable: boolean;
+        clientMessage: string;
+      } | null = null;
+
+      for (const attempt of attempts) {
+        if (clientClosed) break;
+        if (attempt.delayMs > 0) {
+          await new Promise((r) => setTimeout(r, attempt.delayMs));
+        }
+        if (clientClosed) break;
+
         try {
-          const streamResp = await ai.models.generateContentStream({
-            model: 'gemini-4-hydrogen',
-            contents: prompt,
-            config: {
-              systemInstruction,
-            },
-          });
+          const config: {
+            systemInstruction: string;
+            thinkingConfig?: { thinkingLevel: ThinkingLevel };
+          } = { systemInstruction };
+          if (attempt.thinkingLevel) {
+            config.thinkingConfig = { thinkingLevel: attempt.thinkingLevel };
+          }
+
+          const streamResp = await withTimeout(
+            ai.models.generateContentStream({
+              model: attempt.model,
+              contents,
+              config,
+            }),
+            12_000,
+            attempt.model
+          );
+
           for await (const chunk of streamResp) {
+            if (clientClosed) break;
             const delta = chunk.text ?? '';
             if (delta) {
               fullText += delta;
               res.write(`data: ${JSON.stringify({ delta })}\n\n`);
             }
           }
-          if (!fullText.trim()) {
-            res.write(
-              `data: ${JSON.stringify({ error: 'Réponse vide reçue du service.' })}\n\n`
-            );
-          } else {
-            res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+
+          if (fullText.trim()) {
+            if (!clientClosed) {
+              res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+              res.end();
+            }
+            return;
           }
-          res.end();
+          lastErrorInfo = {
+            status: 502,
+            retryable: true,
+            clientMessage: 'Réponse vide reçue du service.',
+          };
         } catch (streamErr) {
-          console.error('[Assistant stream error]', streamErr);
+          const info = parseGeminiErrorInfo(streamErr);
+          lastErrorInfo = info;
+          console.error(
+            `[Assistant stream error:${attempt.model}]`,
+            streamErr instanceof Error ? streamErr.message : streamErr
+          );
+          if (fullText.trim()) {
+            break;
+          }
+          if (!info.retryable) {
+            break;
+          }
+        }
+      }
+
+      if (!clientClosed) {
+        if (fullText.trim()) {
+          res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+        } else {
           res.write(
             `data: ${JSON.stringify({
-              error: 'Le service assistant est temporairement indisponible.',
+              error:
+                lastErrorInfo?.clientMessage ??
+                'Le service assistant est temporairement indisponible.',
             })}\n\n`
           );
-          res.end();
         }
-        return;
+        res.end();
       }
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          systemInstruction,
-        },
-      });
-
-      const reply = response.text?.trim();
-      if (!reply) {
-        res.status(502).json({ error: 'Réponse vide reçue du service.' });
-        return;
-      }
-
-      res.json({ reply });
-    } catch (err) {
-      console.error('[Assistant error]', err);
-      res
-        .status(500)
-        .json({ error: 'Le service assistant est temporairement indisponible.' });
+      return;
     }
+
+    let lastErrorInfo: {
+      status: number;
+      retryable: boolean;
+      clientMessage: string;
+    } | null = null;
+
+    for (const attempt of attempts) {
+      if (attempt.delayMs > 0) {
+        await new Promise((r) => setTimeout(r, attempt.delayMs));
+      }
+      try {
+        const config: {
+          systemInstruction: string;
+          thinkingConfig?: { thinkingLevel: ThinkingLevel };
+        } = { systemInstruction };
+        if (attempt.thinkingLevel) {
+          config.thinkingConfig = { thinkingLevel: attempt.thinkingLevel };
+        }
+
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model: attempt.model,
+            contents,
+            config,
+          }),
+          12_000,
+          attempt.model
+        );
+
+        const reply = response.text?.trim();
+        if (reply) {
+          res.json({ reply });
+          return;
+        }
+        lastErrorInfo = {
+          status: 502,
+          retryable: true,
+          clientMessage: 'Réponse vide reçue du service.',
+        };
+      } catch (err) {
+        const info = parseGeminiErrorInfo(err);
+        lastErrorInfo = info;
+        console.error(
+          `[Assistant error:${attempt.model}]`,
+          err instanceof Error ? err.message : err
+        );
+        if (!info.retryable) {
+          break;
+        }
+      }
+    }
+
+    res.status(lastErrorInfo?.status ?? 503).json({
+      error:
+        lastErrorInfo?.clientMessage ??
+        'Le service assistant est temporairement indisponible.',
+    });
   });
 
   const httpServer = http.createServer(app);

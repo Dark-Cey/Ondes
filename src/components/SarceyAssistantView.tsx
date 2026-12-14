@@ -36,6 +36,8 @@ interface SarceyAssistantViewProps {
 
 const QUICK_PROMPTS = [
   'Enregistrer un contact dans le Répertoire OND',
+  'Messages éphémères (1j, 7j, 30j)',
+  'Rechercher un mot dans une discussion',
   'Groupes & appels groupés (Premium)',
   'Activer mon badge certifié',
   'Message protégé par phrase secrète ?',
@@ -44,22 +46,55 @@ const QUICK_PROMPTS = [
   'Synchroniser plusieurs appareils',
 ];
 
+function renderInlineFormatting(line: string): React.ReactNode {
+  const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, partIdx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={partIdx} className="font-semibold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={partIdx}
+          className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-0.5 font-mono text-[12px]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={partIdx}>{part}</React.Fragment>;
+  });
+}
+
 function renderFormattedText(text: string): React.ReactNode {
   const lines = text.split('\n');
   return lines.map((line, lineIdx) => {
-    const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    const headingMatch = line.match(/^#{1,3}\s+(.+)$/);
+    const bulletMatch = line.match(/^\s*[-*•]\s+(.+)$/);
+    let content: React.ReactNode;
+    if (headingMatch) {
+      content = (
+        <span className="font-semibold text-slate-900 dark:text-white">
+          {renderInlineFormatting(headingMatch[1])}
+        </span>
+      );
+    } else if (bulletMatch) {
+      content = (
+        <span className="inline-flex items-start gap-1.5">
+          <span aria-hidden="true" className="select-none">•</span>
+          <span>{renderInlineFormatting(bulletMatch[1])}</span>
+        </span>
+      );
+    } else {
+      content = renderInlineFormatting(line);
+    }
     return (
       <React.Fragment key={lineIdx}>
-        {parts.map((part, partIdx) => {
-          if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-            return (
-              <strong key={partIdx} className="font-semibold">
-                {part.slice(2, -2)}
-              </strong>
-            );
-          }
-          return <React.Fragment key={partIdx}>{part}</React.Fragment>;
-        })}
+        {content}
         {lineIdx < lines.length - 1 && <br />}
       </React.Fragment>
     );
@@ -231,6 +266,24 @@ function getOfflineGuideReply(
   ) {
     featureAnswer = `L’espace **Ondes Rencontre** réunit tous les utilisateurs Ondes au même endroit :\n1. Ouvrez l’onglet **Rencontre**.\n2. Recherchez n’importe quel membre par son **nom** ou son identifiant **OND-XXXX**, puis touchez **Inviter**.\n3. Dès qu’il accepte l’invitation, vous êtes **ajoutés automatiquement dans le Répertoire** l’un de l’autre.`;
   } else if (
+    norm.includes('ephemer') ||
+    norm.includes('auto-destruct') ||
+    norm.includes('autodestruct') ||
+    norm.includes('disparait') ||
+    norm.includes('1j') ||
+    norm.includes('7j') ||
+    norm.includes('30j')
+  ) {
+    featureAnswer = `Vous pouvez activer les **messages éphémères** directement dans la barre d’envoi d’une discussion :\n1. Touchez l’icône **Horloge / Sablier** près du champ texte.\n2. Choisissez la durée souhaitée : **30 secondes**, **1 jour**, **7 jours** ou **30 jours**.\n3. Chaque message envoyé avec cette option disparaît automatiquement à la fin du délai choisi.`;
+  } else if (
+    norm.includes('recherch') ||
+    norm.includes('chercher un mot') ||
+    norm.includes('retrouver') ||
+    norm.includes('scroller') ||
+    norm.includes('descendre')
+  ) {
+    featureAnswer = `Pour retrouver un message ou revenir en bas d’une longue discussion :\n1. Touchez l’icône **Loupe (Rechercher)** dans l’en-tête de la conversation puis tapez un mot pour naviguer d’un résultat à l’autre.\n2. Des **séparateurs de date** (*Aujourd’hui*, *Hier*…) indiquent chaque changement de jour.\n3. Si vous remontez loin dans l’historique, un bouton flottant **Bas** apparaît en bas à droite pour revenir immédiatement aux derniers messages.`;
+  } else if (
     norm.includes('eco') ||
     norm.includes('forfait') ||
     norm.includes('debit') ||
@@ -300,14 +353,14 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
     role: 'assistant',
     text: `Bonjour${
       profile?.name && profile.name !== 'Mon appareil' ? ` **${profile.name}**` : ''
-    } ! Je suis **Sarcey Assistant**, votre guide Ondes à jour.\nPosez-moi vos questions sur la connexion **+242 / e-mail**, les **groupes et appels groupés Premium**, les **messages chiffrés**, ou les transferts **QR / P2P sans internet**.`,
+    } ! Je suis **Sarcey Assistant**, votre guide Ondes à jour.\nPosez-moi vos questions sur la connexion **+242 / e-mail**, les **messages éphémères (1j, 7j, 30j)**, la **recherche dans les discussions**, les **groupes Premium**, ou les transferts **QR / P2P sans internet**.`,
     source: 'local',
     createdAt: Date.now(),
   });
 
-  const [messages, setMessages] = useState<AssistantMessage[]>(() => {
+  const loadMessagesForKey = (key: string): AssistantMessage[] => {
     try {
-      const saved = localStorage.getItem(storageKey);
+      const saved = localStorage.getItem(key);
       if (saved) {
         const parsed = JSON.parse(saved) as AssistantMessage[];
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -318,7 +371,12 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
       // ignore storage errors
     }
     return [createWelcomeMessage()];
-  });
+  };
+
+  const [messages, setMessages] = useState<AssistantMessage[]>(() =>
+    loadMessagesForKey(storageKey)
+  );
+  const loadedKeyRef = useRef<string>(storageKey);
 
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -326,8 +384,18 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (loadedKeyRef.current !== storageKey) {
+      loadedKeyRef.current = storageKey;
+      setMessages(loadMessagesForKey(storageKey));
+      setErrorMsg('');
+    }
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (loadedKeyRef.current !== storageKey) return;
     try {
       const toSave = messages.filter((m) => m.text.trim().length > 0).slice(-30);
       localStorage.setItem(storageKey, JSON.stringify(toSave));
@@ -336,9 +404,17 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
     }
   }, [messages, storageKey]);
 
+  const lastMessageTextLength = messages[messages.length - 1]?.text.length ?? 0;
+
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, loading, streamingId]);
+  }, [messages.length, lastMessageTextLength, loading, streamingId]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -352,22 +428,150 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
     }
   };
 
-  const sendQuestion = async (rawText: string) => {
+  const requestAssistantReply = async (
+    question: string,
+    historyPayload: Array<{ role: 'user' | 'assistant'; text: string }>,
+    assistantMsgId: string,
+    useStream: boolean,
+    signal: AbortSignal
+  ): Promise<{ streamedText: boolean }> => {
+    const res = await fetch('/api/assistant', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({
+        message: question,
+        history: historyPayload,
+        userCode: profile?.code,
+        userName: profile?.name,
+        isPremium: Boolean(isPremiumCertified),
+        pendingCount,
+        isOnline,
+        stream: useStream,
+      }),
+    });
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      const err = new Error(
+        errData.error ?? 'Impossible de joindre Sarcey Assistant pour le moment.'
+      ) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+
+    if (useStream && contentType.includes('text/event-stream') && res.body) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: assistantMsgId,
+          role: 'assistant',
+          text: '',
+          source: 'online',
+          createdAt: Date.now(),
+        },
+      ]);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulated = '';
+      let streamError = '';
+
+      const processFrame = (frame: string) => {
+        const dataLines = frame
+          .split('\n')
+          .filter((l) => l.startsWith('data:'))
+          .map((l) => l.slice(5).trim())
+          .filter(Boolean);
+        for (const rawJson of dataLines) {
+          try {
+            const evt = JSON.parse(rawJson) as {
+              delta?: string;
+              done?: boolean;
+              error?: string;
+            };
+            if (evt.error) {
+              streamError = evt.error;
+            } else if (evt.delta) {
+              accumulated += evt.delta;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId ? { ...m, text: accumulated } : m
+                )
+              );
+            }
+          } catch {
+            // ignore malformed SSE chunk
+          }
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() ?? '';
+        for (const frame of frames) {
+          processFrame(frame);
+        }
+      }
+
+      if (buffer.trim()) {
+        processFrame(buffer);
+      }
+
+      if (streamError) {
+        if (!accumulated.trim()) {
+          setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
+        }
+        throw new Error(streamError);
+      }
+      if (!accumulated.trim()) {
+        setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
+        throw new Error('Réponse vide reçue du service.');
+      }
+      return { streamedText: true };
+    }
+
+    const data = (await res.json()) as { reply?: string; error?: string };
+    if (!data.reply) {
+      throw new Error(
+        data.error ?? 'Impossible de joindre Sarcey Assistant pour le moment.'
+      );
+    }
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: assistantMsgId,
+        role: 'assistant',
+        text: data.reply!,
+        source: 'online',
+        createdAt: Date.now(),
+      },
+    ]);
+    return { streamedText: false };
+  };
+
+  const sendQuestion = async (rawText: string, options?: { skipAddingUserMsg?: boolean }) => {
     const question = rawText.trim();
     if (!question || loading) return;
 
     setErrorMsg('');
-    const userMsg: AssistantMessage = {
-      id: crypto.randomUUID(),
-      role: 'user',
-      text: question,
-      source: isOnline ? 'online' : 'local',
-      createdAt: Date.now(),
-    };
-
-    const nextMessages = [...messages, userMsg];
-    setMessages(nextMessages);
-    setInput('');
+    const priorMessages = messages;
+    if (!options?.skipAddingUserMsg) {
+      const userMsg: AssistantMessage = {
+        id: crypto.randomUUID(),
+        role: 'user',
+        text: question,
+        source: isOnline ? 'online' : 'local',
+        createdAt: Date.now(),
+      };
+      setMessages((prev) => [...prev, userMsg]);
+      setInput('');
+    }
 
     if (!isOnline) {
       const reply = getOfflineGuideReply(
@@ -389,132 +593,72 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
       return;
     }
 
+    const historyPayload = priorMessages
+      .filter((m) => m.id !== 'sarcey-welcome' && m.text.trim().length > 0)
+      .slice(-10)
+      .map((m) => ({
+        role: m.role,
+        text: m.text,
+      }));
+
     setLoading(true);
     const assistantMsgId = crypto.randomUUID();
     setStreamingId(assistantMsgId);
 
-    try {
-      const res = await fetch('/api/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: question,
-          history: nextMessages.slice(-10).map((m) => ({
-            role: m.role,
-            text: m.text,
-          })),
-          userCode: profile?.code,
-          userName: profile?.name,
-          isPremium: Boolean(isPremiumCertified),
-          pendingCount,
-          isOnline,
-          stream: true,
-        }),
-      });
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), 24_000);
 
-      const contentType = res.headers.get('content-type') || '';
-      if (!res.ok) {
-        const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(
-          errData.error ?? 'Impossible de joindre Sarcey Assistant pour le moment.'
+    try {
+      try {
+        await requestAssistantReply(
+          question,
+          historyPayload,
+          assistantMsgId,
+          true,
+          controller.signal
+        );
+      } catch (streamErr) {
+        const status = (streamErr as { status?: number })?.status;
+        if (controller.signal.aborted || status === 400 || status === 403 || status === 429) {
+          throw streamErr;
+        }
+        await requestAssistantReply(
+          question,
+          historyPayload,
+          assistantMsgId,
+          false,
+          controller.signal
         );
       }
-
-      if (contentType.includes('text/event-stream') && res.body) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: assistantMsgId,
-            role: 'assistant',
-            text: '',
-            source: 'online',
-            createdAt: Date.now(),
-          },
-        ]);
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let accumulated = '';
-        let streamError = '';
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
-          buffer = frames.pop() ?? '';
-
-          for (const frame of frames) {
-            const dataLine = frame
-              .split('\n')
-              .find((l) => l.startsWith('data:'));
-            if (!dataLine) continue;
-            const rawJson = dataLine.slice(5).trim();
-            if (!rawJson) continue;
-            try {
-              const evt = JSON.parse(rawJson) as {
-                delta?: string;
-                done?: boolean;
-                error?: string;
-              };
-              if (evt.error) {
-                streamError = evt.error;
-              } else if (evt.delta) {
-                accumulated += evt.delta;
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMsgId ? { ...m, text: accumulated } : m
-                  )
-                );
-              }
-            } catch {
-              // ignore malformed SSE chunk
-            }
-          }
-        }
-
-        if (streamError) {
-          if (!accumulated.trim()) {
-            setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
-          }
-          throw new Error(streamError);
-        }
-        if (!accumulated.trim()) {
-          setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
-          throw new Error('Réponse vide reçue du service.');
-        }
-      } else {
-        const data = (await res.json()) as { reply?: string; error?: string };
-        if (!data.reply) {
-          throw new Error(
-            data.error ?? 'Impossible de joindre Sarcey Assistant pour le moment.'
-          );
-        }
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: assistantMsgId,
-            role: 'assistant',
-            text: data.reply!,
-            source: 'online',
-            createdAt: Date.now(),
-          },
-        ]);
-      }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Erreur de connexion à Sarcey Assistant.'
-      );
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setMessages((prev) =>
+          prev.filter((m) => !(m.id === assistantMsgId && !m.text.trim()))
+        );
+        setErrorMsg('La requête a pris trop de temps. Vous pouvez réessayer.');
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Erreur de connexion à Sarcey Assistant.'
+        );
+      }
     } finally {
+      window.clearTimeout(timeoutId);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setLoading(false);
       setStreamingId(null);
     }
   };
 
   const handleReset = () => {
+    abortRef.current?.abort();
+    setLoading(false);
+    setStreamingId(null);
     setErrorMsg('');
     const welcome = createWelcomeMessage();
     setMessages([welcome]);
@@ -694,38 +838,55 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
           {errorMsg && (
             <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-700 dark:text-rose-300">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <p className="font-medium">{errorMsg}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const lastUser = [...messages]
-                      .reverse()
-                      .find((m) => m.role === 'user');
-                    if (lastUser) {
-                      const fallback = getOfflineGuideReply(
-                        lastUser.text,
-                        profile,
-                        pendingCount,
-                        isPremiumCertified
-                      );
-                      setMessages((prev) => [
-                        ...prev,
-                        {
-                          id: crypto.randomUUID(),
-                          role: 'assistant',
-                          text: fallback,
-                          source: 'local',
-                          createdAt: Date.now(),
-                        },
-                      ]);
-                      setErrorMsg('');
-                    }
-                  }}
-                  className="underline font-medium hover:opacity-80"
-                >
-                  Consulter plutôt le guide local hors ligne
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      const lastUser = [...messages]
+                        .reverse()
+                        .find((m) => m.role === 'user');
+                      if (lastUser) {
+                        void sendQuestion(lastUser.text, { skipAddingUserMsg: true });
+                      }
+                    }}
+                    className="underline font-semibold hover:opacity-80 disabled:opacity-40"
+                  >
+                    Réessayer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const lastUser = [...messages]
+                        .reverse()
+                        .find((m) => m.role === 'user');
+                      if (lastUser) {
+                        const fallback = getOfflineGuideReply(
+                          lastUser.text,
+                          profile,
+                          pendingCount,
+                          isPremiumCertified
+                        );
+                        setMessages((prev) => [
+                          ...prev,
+                          {
+                            id: crypto.randomUUID(),
+                            role: 'assistant',
+                            text: fallback,
+                            source: 'local',
+                            createdAt: Date.now(),
+                          },
+                        ]);
+                        setErrorMsg('');
+                      }
+                    }}
+                    className="underline font-medium hover:opacity-80"
+                  >
+                    Consulter plutôt le guide local hors ligne
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -746,8 +907,9 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
               <button
                 key={q}
                 type="button"
+                disabled={loading}
                 onClick={() => void sendQuestion(q)}
-                className="min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-teal-600 hover:text-teal-700 dark:hover:text-teal-400 transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-teal-600 hover:text-teal-700 dark:hover:text-teal-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
                 {q}
               </button>

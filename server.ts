@@ -7625,13 +7625,19 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
     const ai = getGeminiClient(apiKey);
     const contents = buildGeminiContents(body.history, userMessage);
     const attempts: Array<{
-      model: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
+      model: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
       thinkingLevel?: ThinkingLevel;
       delayMs: number;
+      timeoutMs: number;
     }> = [
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
-      { model: 'gemini-3.5-flash-lite', delayMs: 250 },
-      { model: 'gemini-3.5-flash-lite', delayMs: 550 },
+      { model: 'gemini-3.5-flash-lite', delayMs: 0, timeoutMs: 15_000 },
+      { model: 'gemini-3.5-flash-lite', delayMs: 250, timeoutMs: 15_000 },
+      {
+        model: 'gemini-4-hydrogen',
+        thinkingLevel: ThinkingLevel.LOW,
+        delayMs: 400,
+        timeoutMs: 15_000,
+      },
     ];
 
     if (body.stream === true) {
@@ -7642,8 +7648,10 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
       res.flushHeaders?.();
 
       let clientClosed = false;
+      let activeAbort: AbortController | null = null;
       res.on('close', () => {
         clientClosed = true;
+        activeAbort?.abort();
       });
 
       let fullText = '';
@@ -7660,11 +7668,27 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
         }
         if (clientClosed) break;
 
+        const attemptAbort = new AbortController();
+        activeAbort = attemptAbort;
+        let attemptTimer: ReturnType<typeof setTimeout> | undefined;
+        const resetAttemptTimer = () => {
+          if (attemptTimer) clearTimeout(attemptTimer);
+          attemptTimer = setTimeout(
+            () => attemptAbort.abort(new Error(`TIMEOUT:${attempt.model}`)),
+            attempt.timeoutMs
+          );
+        };
+        resetAttemptTimer();
+
         try {
           const config: {
             systemInstruction: string;
+            abortSignal: AbortSignal;
             thinkingConfig?: { thinkingLevel: ThinkingLevel };
-          } = { systemInstruction };
+          } = {
+            systemInstruction,
+            abortSignal: attemptAbort.signal,
+          };
           if (attempt.thinkingLevel) {
             config.thinkingConfig = { thinkingLevel: attempt.thinkingLevel };
           }
@@ -7675,12 +7699,13 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
               contents,
               config,
             }),
-            12_000,
+            attempt.timeoutMs,
             attempt.model
           );
 
           for await (const chunk of streamResp) {
             if (clientClosed) break;
+            resetAttemptTimer();
             const delta = chunk.text ?? '';
             if (delta) {
               fullText += delta;
@@ -7703,15 +7728,19 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
         } catch (streamErr) {
           const info = parseGeminiErrorInfo(streamErr);
           lastErrorInfo = info;
-          console.error(
-            `[Assistant stream error:${attempt.model}]`,
-            streamErr instanceof Error ? streamErr.message : streamErr
-          );
-          if (fullText.trim()) {
+          if (fullText.trim() || !info.retryable) {
+            if (!fullText.trim()) {
+              console.error(
+                `[Assistant stream error:${attempt.model}]`,
+                streamErr instanceof Error ? streamErr.message : streamErr
+              );
+            }
             break;
           }
-          if (!info.retryable) {
-            break;
+        } finally {
+          if (attemptTimer) clearTimeout(attemptTimer);
+          if (activeAbort === attemptAbort) {
+            activeAbort = null;
           }
         }
       }
@@ -7720,6 +7749,10 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
         if (fullText.trim()) {
           res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
         } else {
+          console.error(
+            '[Assistant stream failed]',
+            lastErrorInfo?.clientMessage ?? 'Indisponible'
+          );
           res.write(
             `data: ${JSON.stringify({
               error:
@@ -7743,11 +7776,20 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
       if (attempt.delayMs > 0) {
         await new Promise((r) => setTimeout(r, attempt.delayMs));
       }
+      const attemptAbort = new AbortController();
+      const attemptTimer = setTimeout(
+        () => attemptAbort.abort(new Error(`TIMEOUT:${attempt.model}`)),
+        attempt.timeoutMs
+      );
       try {
         const config: {
           systemInstruction: string;
+          abortSignal: AbortSignal;
           thinkingConfig?: { thinkingLevel: ThinkingLevel };
-        } = { systemInstruction };
+        } = {
+          systemInstruction,
+          abortSignal: attemptAbort.signal,
+        };
         if (attempt.thinkingLevel) {
           config.thinkingConfig = { thinkingLevel: attempt.thinkingLevel };
         }
@@ -7758,7 +7800,7 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
             contents,
             config,
           }),
-          12_000,
+          attempt.timeoutMs,
           attempt.model
         );
 
@@ -7775,16 +7817,22 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
       } catch (err) {
         const info = parseGeminiErrorInfo(err);
         lastErrorInfo = info;
-        console.error(
-          `[Assistant error:${attempt.model}]`,
-          err instanceof Error ? err.message : err
-        );
         if (!info.retryable) {
+          console.error(
+            `[Assistant error:${attempt.model}]`,
+            err instanceof Error ? err.message : err
+          );
           break;
         }
+      } finally {
+        clearTimeout(attemptTimer);
       }
     }
 
+    console.error(
+      '[Assistant failed]',
+      lastErrorInfo?.clientMessage ?? 'Indisponible'
+    );
     res.status(lastErrorInfo?.status ?? 503).json({
       error:
         lastErrorInfo?.clientMessage ??

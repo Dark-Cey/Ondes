@@ -608,7 +608,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), 24_000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 30_000);
 
     try {
       try {

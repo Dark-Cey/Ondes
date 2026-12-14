@@ -98,7 +98,8 @@ registerRoute(
   ({ request, url }) =>
     request.mode === 'navigate' &&
     !url.pathname.startsWith('/api/') &&
-    !url.pathname.startsWith('/ws'),
+    !url.pathname.startsWith('/ws') &&
+    !url.pathname.startsWith('/.well-known/'),
   async (context) => {
     try {
       const response = await navigationStrategy.handle(context);

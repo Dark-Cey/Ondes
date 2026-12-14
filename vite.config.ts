@@ -31,10 +31,13 @@ export default defineConfig(() => {
           theme_color: '#0F766E',
           background_color: '#F8FAFC',
           display: 'standalone',
+          display_override: ['standalone'],
+          orientation: 'any',
           start_url: '/',
           scope: '/',
           dir: 'ltr',
           lang: 'fr',
+          prefer_related_applications: false,
           categories: ['social', 'communication'],
           icons: [
             {
@@ -56,7 +59,59 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
-        },
+          screenshots: [
+            {
+              src: '/screenshot-desktop.jpg',
+              sizes: '1376x768',
+              type: 'image/jpeg',
+              form_factor: 'wide',
+              label:
+                'Ondes sur ordinateur — Discussions, vocaux, QR optique et messages éphémères',
+            },
+            {
+              src: '/screenshot-mobile.jpg',
+              sizes: '768x1376',
+              type: 'image/jpeg',
+              form_factor: 'narrow',
+              label:
+                'Ondes sur mobile — Messagerie hors ligne, capsules QR et discussions sécurisées',
+            },
+          ],
+          shortcuts: [
+            {
+              name: 'Discussions',
+              short_name: 'Chats',
+              description: 'Ouvrir vos discussions et messages hors ligne',
+              url: '/',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+              ],
+            },
+            {
+              name: 'Espace Rencontre',
+              short_name: 'Rencontre',
+              description: 'Rechercher un utilisateur Ondes par nom ou code OND',
+              url: '/?tab=rencontre',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+              ],
+            },
+          ],
+          launch_handler: {
+            client_mode: 'navigate-existing',
+          },
+          edge_side_panel: {
+            preferred_width: 400,
+          },
+        } as Record<string, unknown>,
         injectManifest: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],

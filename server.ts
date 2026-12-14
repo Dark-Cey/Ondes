@@ -7818,6 +7818,111 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
       }
     });
   });
+  app.get('/manifest.webmanifest', (_req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    next();
+  });
+
+  app.get('/.well-known/microsoft-identity-association.json', (_req, res) => {
+    const appId = process.env.MS_PUBLISHER_APP_ID?.trim();
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    if (!appId) {
+      res.status(404).json({ associatedApplications: [] });
+      return;
+    }
+    res.json({
+      associatedApplications: [{ applicationId: appId }],
+    });
+  });
+
+  const privacyHtml = `<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Politique de confidentialité — Ondes</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+        line-height: 1.65;
+      }
+      @media (prefers-color-scheme: dark) {
+        body { background: #020617; color: #e2e8f0; }
+        .card { background: #0f172a !important; border-color: #1e293b !important; }
+        .muted { color: #94a3b8 !important; }
+      }
+      .wrap { max-width: 780px; margin: 0 auto; padding: 32px 20px 56px; }
+      .header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; }
+      .brand { font-size: 20px; font-weight: 700; color: #0f766e; text-decoration: none; }
+      .back { display: inline-block; padding: 8px 14px; border-radius: 10px; background: #0f766e; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; }
+      .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px; box-shadow: 0 1px 3px rgba(15,23,42,0.06); }
+      h1 { margin: 0 0 8px; font-size: 26px; line-height: 1.25; }
+      h2 { margin: 24px 0 8px; font-size: 18px; color: #0f766e; }
+      p, li { font-size: 15px; }
+      ul { padding-left: 20px; }
+      .muted { color: #475569; font-size: 13px; margin-bottom: 20px; }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <div class="header">
+        <a class="brand" href="/">Ondes — Messagerie sans internet</a>
+        <a class="back" href="/">Ouvrir l’application</a>
+      </div>
+      <section class="card">
+        <h1>Politique de confidentialité</h1>
+        <p class="muted">Dernière mise à jour : décembre 2026 — Application Ondes (Windows, Web, Android, iOS)</p>
+
+        <p>
+          Ondes est une application de messagerie conçue pour fonctionner aussi bien en ligne que hors ligne
+          (capsules QR optiques, P2P local WebRTC et file d’attente locale chiffrée). Cette page décrit de manière
+          transparente comment vos données sont traitées.
+        </p>
+
+        <h2>1. Données collectées</h2>
+        <ul>
+          <li><strong>Compte utilisateur</strong> : nom affiché, identifiant unique <code>OND-XXXX</code> et méthode de connexion choisie (Google, adresse e-mail ou numéro de téléphone).</li>
+          <li><strong>Répertoire et discussions</strong> : contacts enregistrés, invitations entre utilisateurs, statuts 24h et messages échangés.</li>
+          <li><strong>Stockage hors ligne local</strong> : les messages en attente, brouillons et préférences sont conservés localement sur votre appareil (IndexedDB / stockage navigateur) afin de fonctionner sans connexion internet.</li>
+        </ul>
+
+        <h2>2. Autorisations matérielles (Caméra, Microphone, Notifications)</h2>
+        <ul>
+          <li><strong>Caméra</strong> : utilisée uniquement lorsque vous scannez une capsule QR optique ou participez à un appel vidéo.</li>
+          <li><strong>Microphone</strong> : utilisé uniquement lorsque vous enregistrez un mémo vocal ou participez à un appel audio/vidéo.</li>
+          <li><strong>Notifications</strong> : utilisées, avec votre accord, pour vous avertir de nouveaux messages, invitations et appels entrants.</li>
+        </ul>
+
+        <h2>3. Chiffrement, messages éphémères et sécurité</h2>
+        <ul>
+          <li>Les communications serveur passent par HTTPS / WSS chiffré en transit avec protection des sessions par jetons signés HMAC-SHA256.</li>
+          <li>Vous pouvez activer le chiffrement de bout en bout par phrase secrète (AES-256-GCM) sur n’importe quel contact ainsi que l’auto-destruction des messages éphémères (30 secondes, 1 jour, 7 jours ou 30 jours).</li>
+          <li>Ondes ne vend et ne loue aucune donnée personnelle à des tiers ou régies publicitaires.</li>
+        </ul>
+
+        <h2>4. Conservation et suppression</h2>
+        <p>
+          Vous pouvez supprimer vos messages, vider votre cache local ou supprimer votre profil directement depuis
+          l’application. Pour toute demande relative à vos données personnelles ou au retrait de votre compte,
+          contactez l’éditeur à : <a href="mailto:lyssarcey@gmail.com">lyssarcey@gmail.com</a>.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>`;
+
+  app.get(['/privacy', '/confidentialite'], (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(privacyHtml);
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer } = await import('vite');

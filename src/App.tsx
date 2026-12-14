@@ -78,6 +78,7 @@ import {
 import { AuthModal } from './components/AuthModal';
 import { ComposerToolsPopover } from './components/ComposerToolsPopover';
 import { EmojiPickerPopover } from './components/EmojiPickerPopover';
+import { LegacyMigrationBanner } from './components/LegacyMigrationBanner';
 import type {
   AppThemeId,
   AttachmentType,
@@ -7718,19 +7719,22 @@ export default function App() {
 
   if (!isAuthenticatedAccount) {
     return (
-      <AuthModal
-        fullPage
-        isOnline={isOnline}
-        canDismiss={false}
-        currentUser={null}
-        localProfile={{
-          code: profile.code,
-          name: profile.name,
-          syncKey: profile.syncKey,
-        }}
-        onAuthenticated={handleAuthenticated}
-        onOndesAuth={handleOndesAuthenticated}
-      />
+      <>
+        <LegacyMigrationBanner />
+        <AuthModal
+          fullPage
+          isOnline={isOnline}
+          canDismiss={false}
+          currentUser={null}
+          localProfile={{
+            code: profile.code,
+            name: profile.name,
+            syncKey: profile.syncKey,
+          }}
+          onAuthenticated={handleAuthenticated}
+          onOndesAuth={handleOndesAuthenticated}
+        />
+      </>
     );
   }
 
@@ -7741,18 +7745,22 @@ export default function App() {
 
   if (needsUsernameSetup) {
     return (
-      <UsernameSetupGate
-        profile={profile}
-        contacts={contacts}
-        isOnline={isOnline}
-        onSaveUsername={handleCompleteSignupUsername}
-        onSignOut={handleSignOutAuth}
-      />
+      <>
+        <LegacyMigrationBanner />
+        <UsernameSetupGate
+          profile={profile}
+          contacts={contacts}
+          isOnline={isOnline}
+          onSaveUsername={handleCompleteSignupUsername}
+          onSignOut={handleSignOutAuth}
+        />
+      </>
     );
   }
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <LegacyMigrationBanner />
       {/* Top Bar Contract: 1-row, 3 zones */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-3 lg:gap-4 xl:gap-6 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-5 lg:px-6 z-20">
         <button

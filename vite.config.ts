@@ -33,7 +33,9 @@ export default defineConfig(() => {
           display: 'standalone',
           start_url: '/',
           scope: '/',
+          dir: 'ltr',
           lang: 'fr',
+          categories: ['social', 'communication'],
           icons: [
             {
               src: '/pwa-192x192.png',

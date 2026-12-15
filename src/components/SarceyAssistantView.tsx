@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { UserProfile } from '../types/messaging';
+import { APP_LANGUAGES, type AppLanguage, useI18n } from '../utils/i18n';
 
 interface AssistantMessage {
   id: string;
@@ -34,17 +35,195 @@ interface SarceyAssistantViewProps {
   onClose?: () => void;
 }
 
-const QUICK_PROMPTS = [
-  'Enregistrer un contact dans le Répertoire OND',
-  'Messages éphémères (1j, 7j, 30j)',
-  'Rechercher un mot dans une discussion',
-  'Groupes & appels groupés (Premium)',
-  'Activer mon badge certifié',
-  'Message protégé par phrase secrète ?',
-  'Connexion +242 ou e-mail',
-  'Envoyer sans internet par QR',
-  'Synchroniser plusieurs appareils',
-];
+interface SarceyUIStrings {
+  assistantName: string;
+  onlineStatus: string;
+  offlineStatus: string;
+  certified: string;
+  premium: string;
+  scanQr: string;
+  newChatAria: string;
+  resetTitle: string;
+  reset: string;
+  closeAria: string;
+  closeTitle: string;
+  localGuideSource: string;
+  copyAria: string;
+  copied: string;
+  copy: string;
+  thinking: string;
+  retry: string;
+  fallbackToOffline: string;
+  inputPlaceholder: string;
+  ask: string;
+  timeoutError: string;
+  connectError: string;
+  emptyReplyError: string;
+  unavailableError: string;
+  languageAria: string;
+}
+
+const SARCEY_UI: Record<AppLanguage, SarceyUIStrings> = {
+  fr: {
+    assistantName: 'Sarcey Assistant',
+    onlineStatus: 'IA en direct · À jour',
+    offlineStatus: 'Guide local hors ligne',
+    certified: 'Certifié',
+    premium: 'Premium',
+    scanQr: 'Scanner QR',
+    newChatAria: 'Nouvelle conversation',
+    resetTitle: 'Réinitialiser la conversation',
+    reset: 'Réinitialiser',
+    closeAria: 'Fermer Sarcey Assistant',
+    closeTitle: 'Fermer',
+    localGuideSource: 'Guide hors ligne',
+    copyAria: 'Copier la réponse',
+    copied: 'Copié',
+    copy: 'Copier',
+    thinking: 'Sarcey Assistant rédige sa réponse…',
+    retry: 'Réessayer',
+    fallbackToOffline: 'Consulter plutôt le guide local hors ligne',
+    inputPlaceholder: 'Posez une question à Sarcey Assistant…',
+    ask: 'Demander',
+    timeoutError: 'La requête a pris trop de temps. Vous pouvez réessayer.',
+    connectError: 'Erreur de connexion à Sarcey Assistant.',
+    emptyReplyError: 'Réponse vide reçue du service.',
+    unavailableError: 'Impossible de joindre Sarcey Assistant pour le moment.',
+    languageAria: 'Langue de Sarcey Assistant',
+  },
+  en: {
+    assistantName: 'Sarcey Assistant',
+    onlineStatus: 'Live AI · Up to date',
+    offlineStatus: 'Offline local guide',
+    certified: 'Verified',
+    premium: 'Premium',
+    scanQr: 'Scan QR',
+    newChatAria: 'New conversation',
+    resetTitle: 'Reset conversation',
+    reset: 'Reset',
+    closeAria: 'Close Sarcey Assistant',
+    closeTitle: 'Close',
+    localGuideSource: 'Offline guide',
+    copyAria: 'Copy reply',
+    copied: 'Copied',
+    copy: 'Copy',
+    thinking: 'Sarcey Assistant is writing a reply…',
+    retry: 'Retry',
+    fallbackToOffline: 'Check the offline local guide instead',
+    inputPlaceholder: 'Ask Sarcey Assistant a question…',
+    ask: 'Ask',
+    timeoutError: 'The request took too long. Please try again.',
+    connectError: 'Could not connect to Sarcey Assistant.',
+    emptyReplyError: 'Empty response received from the service.',
+    unavailableError: 'Unable to reach Sarcey Assistant right now.',
+    languageAria: 'Sarcey Assistant language',
+  },
+  de: {
+    assistantName: 'Sarcey-Assistent',
+    onlineStatus: 'Live-KI · Aktuell',
+    offlineStatus: 'Lokaler Offline-Leitfaden',
+    certified: 'Verifiziert',
+    premium: 'Premium',
+    scanQr: 'QR scannen',
+    newChatAria: 'Neues Gespräch',
+    resetTitle: 'Gespräch zurücksetzen',
+    reset: 'Zurücksetzen',
+    closeAria: 'Sarcey-Assistent schließen',
+    closeTitle: 'Schließen',
+    localGuideSource: 'Offline-Leitfaden',
+    copyAria: 'Antwort kopieren',
+    copied: 'Kopiert',
+    copy: 'Kopieren',
+    thinking: 'Sarcey-Assistent schreibt eine Antwort…',
+    retry: 'Erneut versuchen',
+    fallbackToOffline: 'Stattdessen lokalen Offline-Leitfaden öffnen',
+    inputPlaceholder: 'Stellen Sie Sarcey-Assistent eine Frage…',
+    ask: 'Fragen',
+    timeoutError: 'Die Anfrage hat zu lange gedauert. Bitte erneut versuchen.',
+    connectError: 'Verbindung zum Sarcey-Assistenten fehlgeschlagen.',
+    emptyReplyError: 'Leere Antwort vom Dienst erhalten.',
+    unavailableError: 'Sarcey-Assistent ist derzeit nicht erreichbar.',
+    languageAria: 'Sprache des Sarcey-Assistenten',
+  },
+  zh: {
+    assistantName: 'Sarcey 助手',
+    onlineStatus: '实时 AI · 已更新',
+    offlineStatus: '离线本地指南',
+    certified: '已认证',
+    premium: '高级版',
+    scanQr: '扫描二维码',
+    newChatAria: '新建对话',
+    resetTitle: '重置对话',
+    reset: '重置',
+    closeAria: '关闭 Sarcey 助手',
+    closeTitle: '关闭',
+    localGuideSource: '离线指南',
+    copyAria: '复制回复',
+    copied: '已复制',
+    copy: '复制',
+    thinking: 'Sarcey 助手正在撰写回复…',
+    retry: '重试',
+    fallbackToOffline: '改用本地离线指南查看',
+    inputPlaceholder: '向 Sarcey 助手提问…',
+    ask: '提问',
+    timeoutError: '请求超时，请重试。',
+    connectError: '连接 Sarcey 助手失败。',
+    emptyReplyError: '服务返回了空回复。',
+    unavailableError: '目前无法连接 Sarcey 助手。',
+    languageAria: 'Sarcey 助手语言',
+  },
+};
+
+const QUICK_PROMPTS_BY_LANG: Record<AppLanguage, string[]> = {
+  fr: [
+    'Changer la langue (FR, EN, DE, 中文)',
+    'Enregistrer un contact dans le Répertoire OND',
+    'Messages éphémères (1j, 7j, 30j)',
+    'Rechercher un mot dans une discussion',
+    'Groupes & appels groupés (Premium)',
+    'Activer mon badge certifié',
+    'Message protégé par phrase secrète ?',
+    'Connexion +242 ou e-mail',
+    'Envoyer sans internet par QR',
+    'Synchroniser plusieurs appareils',
+  ],
+  en: [
+    'Change app language (FR, EN, DE, 中文)',
+    'Save a contact in the OND Directory',
+    'Ephemeral messages (1d, 7d, 30d)',
+    'Search a word in a chat',
+    'Groups & group calls (Premium)',
+    'Activate my verified badge',
+    'Message protected by passphrase?',
+    'Sign in with +242 phone or email',
+    'Send without internet via QR',
+    'Sync multiple devices',
+  ],
+  de: [
+    'Sprache ändern (FR, EN, DE, 中文)',
+    'Kontakt im OND-Verzeichnis speichern',
+    'Flüchtige Nachrichten (1T, 7T, 30T)',
+    'Wort in einem Chat suchen',
+    'Gruppen & Gruppenanrufe (Premium)',
+    'Verifiziertes Abzeichen aktivieren',
+    'Nachricht durch Passphrase geschützt?',
+    'Anmeldung per +242 oder E-Mail',
+    'Ohne Internet per QR senden',
+    'Mehrere Geräte synchronisieren',
+  ],
+  zh: [
+    '切换应用语言（FR、EN、DE、中文）',
+    '在 OND 通讯录中保存联系人',
+    '阅后即焚消息（1天、7天、30天）',
+    '在聊天中搜索关键词',
+    '群聊与群组通话（高级版）',
+    '激活我的认证徽章',
+    '消息受密语保护怎么办？',
+    '使用 +242 手机号或邮箱登录',
+    '无网络时通过二维码发送',
+    '多设备同步账号',
+  ],
+};
 
 function renderInlineFormatting(line: string): React.ReactNode {
   const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
@@ -110,20 +289,40 @@ function normalizeForScript(raw: string): string {
     .trim();
 }
 
+function buildWelcomeText(lang: AppLanguage, profile: UserProfile | null): string {
+  const nameSuffix =
+    profile?.name && profile.name !== 'Mon appareil' ? ` **${profile.name}**` : '';
+  switch (lang) {
+    case 'en':
+      return `Hello${nameSuffix}! I am **Sarcey Assistant**, your up-to-date Ondes guide.\nAsk me anything about **+242 / email sign-in**, **ephemeral messages (1d, 7d, 30d)**, **in-chat search**, **Premium groups**, **language switching**, or **offline QR / P2P transfers**.`;
+    case 'de':
+      return `Hallo${nameSuffix}! Ich bin der **Sarcey-Assistent**, Ihr aktueller Ondes-Leitfaden.\nFragen Sie mich nach der **+242 / E-Mail-Anmeldung**, **flüchtigen Nachrichten (1T, 7T, 30T)**, der **Chat-Suche**, **Premium-Gruppen**, dem **Sprachwechsel** oder **Offline-QR / P2P-Übertragungen**.`;
+    case 'zh':
+      return `你好${nameSuffix}！我是 **Sarcey 助手**，你的 Ondes 实时使用向导。\n欢迎向我咨询 **+242 手机号/邮箱登录**、**阅后即焚消息（1天/7天/30天）**、**聊天内搜索**、**高级版群组**、**语言切换** 或 **无网络二维码 / P2P 传输** 等问题。`;
+    case 'fr':
+    default:
+      return `Bonjour${nameSuffix} ! Je suis **Sarcey Assistant**, votre guide Ondes à jour.\nPosez-moi vos questions sur la connexion **+242 / e-mail**, les **messages éphémères (1j, 7j, 30j)**, la **recherche dans les discussions**, les **groupes Premium**, les **langues**, ou les transferts **QR / P2P sans internet**.`;
+  }
+}
+
 function getOfflineGuideReply(
   question: string,
   profile: UserProfile | null,
   pendingCount: number,
-  isPremiumCertified?: boolean
+  isPremiumCertified: boolean | undefined,
+  lang: AppLanguage
 ): string {
   const q = question.toLowerCase();
   const norm = normalizeForScript(question);
   const words = norm.replace(/[^a-z0-9+-\s]/g, ' ').split(/\s+/).filter(Boolean);
   const hasWord = (...candidates: string[]) =>
     candidates.some((w) => words.includes(w));
+  const hasAny = (...terms: string[]) =>
+    terms.some((t) => q.includes(t) || norm.includes(t));
 
   const userFirstName =
     profile?.name && profile.name !== 'Mon appareil' ? ` **${profile.name}**` : '';
+  const codeOrPlaceholder = profile?.code ?? 'OND-XXXX';
 
   const isGreeting =
     hasWord(
@@ -140,201 +339,645 @@ function getOfflineGuideReply(
       'hey',
       'yo',
       'wesh',
-      'bonjoir'
+      'bonjoir',
+      'hallo',
+      'servus',
+      'moin'
     ) ||
     /\bbon\s+jour\b/.test(norm) ||
-    /\bbon\s+soir\b/.test(norm);
+    /\bbon\s+soir\b/.test(norm) ||
+    /\bgood\s+(morning|afternoon|evening)\b/.test(norm) ||
+    /\bguten\s+(morgen|tag|abend)\b/.test(norm) ||
+    q.includes('你好') ||
+    q.includes('您好') ||
+    q.includes('早上好') ||
+    q.includes('晚上好');
 
   const isHowAreYou =
-    /\b(ca va|comment ca va|comment vas[- ]tu|comment tu vas|tu vas bien|vous allez bien|cv)\b/.test(
+    /\b(ca va|comment ca va|comment vas[- ]tu|comment tu vas|tu vas bien|vous allez bien|cv|how are you|how r u|wie geht es|wie gehts)\b/.test(
       norm
-    );
+    ) ||
+    q.includes('你好吗') ||
+    q.includes('最近好吗');
 
-  const isThanks = hasWord('merci', 'mrc', 'thanks', 'thank', 'remercie');
+  const isThanks =
+    hasWord('merci', 'mrc', 'thanks', 'thank', 'remercie', 'danke') ||
+    q.includes('thank you') ||
+    q.includes('谢谢') ||
+    q.includes('感谢');
+
   const isGoodbye =
-    hasWord('bye', 'ciao', 'tchao', 'adieu') ||
-    /\b(au revoir|a bientot|a plus|bonne nuit|bonne journee|bonne soiree)\b/.test(
+    hasWord('bye', 'ciao', 'tchao', 'adieu', 'tschuss', 'tschuess') ||
+    /\b(au revoir|a bientot|a plus|bonne nuit|bonne journee|bonne soiree|goodbye|see you|auf wiedersehen|bis bald)\b/.test(
       norm
-    );
+    ) ||
+    q.includes('再见') ||
+    q.includes('拜拜');
+
   const isIdentityQuestion =
-    /\b(qui es[- ]tu|tu es qui|t es qui|c est quoi sarcey|comment tu t appelles|ton nom|tu fais quoi|que fais[- ]tu)\b/.test(
+    /\b(qui es[- ]tu|tu es qui|t es qui|c est quoi sarcey|comment tu t appelles|ton nom|tu fais quoi|que fais[- ]tu|who are you|what is sarcey|what can you do|wer bist du|was bist du|was kannst du)\b/.test(
       norm
-    );
+    ) ||
+    q.includes('你是谁') ||
+    q.includes('你能做什么');
+
+  type TopicKey =
+    | 'language'
+    | 'groups'
+    | 'premium'
+    | 'passphrase'
+    | 'auth'
+    | 'directory'
+    | 'shorts'
+    | 'status'
+    | 'multidevice'
+    | 'attachments'
+    | 'contacts'
+    | 'qr'
+    | 'p2p'
+    | 'calls'
+    | 'notifications'
+    | 'install'
+    | 'outbox'
+    | 'rencontre'
+    | 'ephemeral'
+    | 'search'
+    | 'eco';
+
+  let topic: TopicKey | null = null;
+
+  if (
+    hasAny(
+      'langue',
+      'language',
+      'sprache',
+      'francais',
+      'français',
+      'anglais',
+      'english',
+      'allemand',
+      'deutsch',
+      'german',
+      'chinois',
+      'chinese',
+      '中文',
+      '语言',
+      '切换语言'
+    )
+  ) {
+    topic = 'language';
+  } else if (hasAny('groupe', 'groupé', 'group chat', 'group call', 'gruppe', 'gruppen', '群聊', '群组')) {
+    topic = 'groups';
+  } else if (
+    hasAny(
+      'premium',
+      'badge',
+      'certif',
+      'verif',
+      '1500',
+      'money',
+      'theme',
+      'thema',
+      'abzeichen',
+      '高级版',
+      '认证',
+      '徽章',
+      '主题'
+    )
+  ) {
+    topic = 'premium';
+  } else if (
+    hasAny(
+      'phrase secrete',
+      'phrase secrète',
+      'dechiffr',
+      'proteg',
+      'chiffr',
+      'aes',
+      'passphrase',
+      'encrypt',
+      'decrypt',
+      'verschlussel',
+      'entschlussel',
+      '密语',
+      '加密',
+      '解密'
+    )
+  ) {
+    topic = 'passphrase';
+  } else if (
+    hasAny(
+      '242',
+      'congo',
+      'inscri',
+      'connexion',
+      'e-mail',
+      'email',
+      'telephone',
+      'mot de passe',
+      'sign in',
+      'login',
+      'password',
+      'phone',
+      'anmeld',
+      'passwort',
+      'telefon',
+      '登录',
+      '注册',
+      '密码',
+      '手机'
+    )
+  ) {
+    topic = 'auth';
+  } else if (hasAny('repertoire', 'annuaire', 'directory', 'verzeichnis', '通讯录')) {
+    topic = 'directory';
+  } else if (hasAny('short', 'tiktok', '短视频')) {
+    topic = 'shorts';
+  } else if (hasAny('statut', '24h', 'story', 'status', '动态')) {
+    topic = 'status';
+  } else if (
+    hasAny(
+      'synchro',
+      'appareil',
+      'multi',
+      'actualis',
+      'rafraich',
+      'sync',
+      'device',
+      'gerat',
+      'geraet',
+      '同步',
+      '设备'
+    )
+  ) {
+    topic = 'multidevice';
+  } else if (
+    hasAny(
+      'fichier',
+      'audio',
+      'vocal',
+      'pdf',
+      'document',
+      'dessin',
+      'file',
+      'voice',
+      'drawing',
+      'datei',
+      'sprach',
+      'zeichnung',
+      '文件',
+      '语音',
+      '画图'
+    )
+  ) {
+    topic = 'attachments';
+  } else if (hasAny('contact', 'ajout', 'ond-', 'kontakt', '联系人', '添加好友')) {
+    topic = 'contacts';
+  } else if (hasAny('qr', 'optique', 'camera', 'scanner', 'scannen', '二维码', '扫码')) {
+    topic = 'qr';
+  } else if (hasAny('p2p', 'webrtc', 'wi-fi', 'wifi', 'hotspot', '无线')) {
+    topic = 'p2p';
+  } else if (hasAny('appel', 'video', 'vidéo', 'call', 'anruf', '通话', '视频')) {
+    topic = 'calls';
+  } else if (hasAny('notif', 'accus', 'recu', 'reçu', 'receipt', 'benachricht', '通知', '回执')) {
+    topic = 'notifications';
+  } else if (
+    hasAny('install', 'telecharg', 'télécharg', 'download', 'herunterlad', '安装', '下载')
+  ) {
+    topic = 'install';
+  } else if (
+    hasAny(
+      'file d',
+      'attente',
+      'hors ligne',
+      'avion',
+      'outbox',
+      'offline',
+      'queue',
+      'warteschlange',
+      'flugmodus',
+      '离线',
+      '队列',
+      '待发送'
+    )
+  ) {
+    topic = 'outbox';
+  } else if (
+    hasAny('rencontre', 'invit', 'trouver', 'meet', 'treffen', 'einlad', '发现', '邀请')
+  ) {
+    topic = 'rencontre';
+  } else if (
+    hasAny(
+      'ephemer',
+      'auto-destruct',
+      'autodestruct',
+      'disparait',
+      '1j',
+      '7j',
+      '30j',
+      '1d',
+      '7d',
+      '30d',
+      '1t',
+      '7t',
+      '30t',
+      'fluchtig',
+      'flüchtig',
+      'selbstzerstor',
+      '阅后即焚',
+      '限时'
+    )
+  ) {
+    topic = 'ephemeral';
+  } else if (
+    hasAny(
+      'recherch',
+      'chercher un mot',
+      'retrouver',
+      'scroller',
+      'descendre',
+      'search',
+      'find a word',
+      'suche',
+      'suchen',
+      '搜索',
+      '查找'
+    )
+  ) {
+    topic = 'search';
+  } else if (
+    hasAny('eco', 'forfait', 'debit', 'econom', 'data saver', 'sparmodus', '省流', '极简')
+  ) {
+    topic = 'eco';
+  }
 
   let featureAnswer: string | null = null;
 
-  if (q.includes('groupe') || q.includes('groupé')) {
-    featureAnswer = `Les **groupes de chat** et les **appels audio/vidéo groupés** sont réservés aux comptes **certifiés Ondes Premium** :\n1. Une fois votre compte certifié (${
-      isPremiumCertified ? 'déjà actif sur votre compte !' : 'via le bouton **Premium**'
-    }), touchez l’icône **Nouveau groupe** en haut de vos discussions.\n2. Sélectionnez vos contacts et ouvrez la conversation de groupe pour écrire ou lancer un appel audio/vidéo groupé.\n3. Les membres que vous invitez peuvent rejoindre l’appel même s’ils ne sont pas encore certifiés.`;
-  } else if (
-    q.includes('premium') ||
-    q.includes('badge') ||
-    q.includes('certif') ||
-    q.includes('1500') ||
-    q.includes('money') ||
-    norm.includes('theme')
-  ) {
-    featureAnswer = `**Ondes Premium** affiche un badge bleu certifié à côté de votre nom et débloque les **groupes**, les **appels groupés** et **6 thèmes personnalisés** :\n1. Touchez **Premium** sous votre profil.\n2. Si vous avez un code d’activation réservé, saisissez-le directement.\n3. Sinon, réglez **1 500 FCFA/mois** via Mobile Money au **+242 06 428 33 08** puis envoyez votre numéro et référence de transaction pour validation.`;
-  } else if (
-    q.includes('phrase secrète') ||
-    q.includes('déchiffr') ||
-    q.includes('protégé') ||
-    q.includes('chiffr') ||
-    q.includes('aes')
-  ) {
-    featureAnswer = `Si un message affiche **« Message protégé par phrase secrète »**, cela signifie que l’expéditeur a configuré un mot de passe partagé sur votre fiche contact :\n1. Demandez-lui cette phrase secrète pour débloquer l’ancien message.\n2. Pour que les prochains messages soient lisibles directement, l’expéditeur peut ouvrir votre fiche contact, toucher **Désactiver** dans *Chiffrement par phrase secrète* puis enregistrer.\n3. Par défaut sur Ondes, cette option est désactivée pour éviter tout blocage involontaire.`;
-  } else if (
-    q.includes('242') ||
-    q.includes('congo') ||
-    q.includes('inscri') ||
-    q.includes('connexion') ||
-    q.includes('e-mail') ||
-    q.includes('email') ||
-    q.includes('téléphone') ||
-    norm.includes('telephone') ||
-    norm.includes('mot de passe')
-  ) {
-    featureAnswer = `La connexion fonctionne immédiatement avec trois méthodes :\n1. **Google** en un clic.\n2. **Par e-mail** avec votre adresse et mot de passe.\n3. **Par téléphone (+242)** : choisissez *Congo (+242)*, saisissez votre numéro (ex. **06 123 45 67**) et votre mot de passe pour vous inscrire ou vous connecter sans attendre de SMS.`;
-  } else if (norm.includes('repertoire') || norm.includes('annuaire')) {
-    featureAnswer = `L’onglet **Répertoire** sert à enregistrer tous vos contacts Ondes :\n1. Ouvrez **Répertoire** puis saisissez le nom et le code **OND-XXXX** de votre correspondant (ou scannez son QR).\n2. Une fois enregistrés, vos contacts OND apparaissent directement dans l’écran **Chats** pour démarrer une discussion en un clic.`;
-  } else if (q.includes('short') || q.includes('tiktok')) {
-    featureAnswer = `Dans l’onglet **Shorts**, vous pouvez :\n1. Coller un lien TikTok (*tiktok.com* ou *vm.tiktok.com*) via **Ajouter TikTok** (internet requis).\n2. Importer vos propres vidéos courtes (.mp4, .webm) via **Vidéo locale** pour les lire même hors ligne.\n3. Partager n’importe quel Short dans une discussion ou en QR code (**ONDESH1:**).`;
-  } else if (q.includes('statut') || q.includes('24h') || q.includes('story')) {
-    featureAnswer = `Pour publier ou actualiser un statut valable 24 heures :\n1. Touchez **Mon statut** dans le bandeau *Statuts 24h* au-dessus de vos contacts (avec texte, photo ou mémo vocal, et possibilité d’aimer avec le cœur).\n2. En cas de décalage entre appareils, touchez **Actualiser** dans la barre du haut ou sur le bandeau des statuts.`;
-  } else if (
-    q.includes('synchro') ||
-    q.includes('appareil') ||
-    q.includes('compte') ||
-    q.includes('multi') ||
-    norm.includes('actualis') ||
-    norm.includes('rafraich')
-  ) {
-    featureAnswer = `Pour utiliser et synchroniser votre compte sur plusieurs appareils :\n1. Ouvrez **Mon profil** puis l’onglet **Multi-appareils** pour afficher votre QR de liaison (**ONDESYNC1:**) et votre clé secrète.\n2. Sur le second appareil, scannez ce QR via **Scanner QR** (ou saisissez le code **${
-      profile?.code ?? 'OND-XXXX'
-    }** et la clé).\n3. Utilisez le bouton **Actualiser** en haut pour forcer la mise à jour immédiate des messages, contacts et statuts.`;
-  } else if (
-    q.includes('fichier') ||
-    q.includes('audio') ||
-    q.includes('vocal') ||
-    q.includes('pdf') ||
-    q.includes('document') ||
-    q.includes('dessin')
-  ) {
-    featureAnswer = `Pour envoyer et lire des fichiers, dessins ou vocaux :\n1. Dans une discussion, utilisez le **Trombone** (PDF, texte, audio, vidéo jusqu’à 6 Mo), l’**Image**, le **Dessin express** ou le **Micro**.\n2. Les mémos vocaux se lisent directement dans la bulle (avec effets de voix et vitesse 1× / 1.5× / 2×) et les documents disposent d’un bouton **Lire**.`;
-  } else if (
-    q.includes('contact') ||
-    q.includes('ajout') ||
-    q.includes('ond-')
-  ) {
-    featureAnswer = `Pour ajouter un contact Ondes :\n1. Ouvrez **Répertoire** ou touchez **+** à droite de la recherche dans **Chats**.\n2. Entrez son nom et son code Ondes (ex. **OND-7C2E**) ou scannez sa carte QR.\n3. Votre propre identifiant est **${
-      profile?.code ?? 'visible dans Mon profil'
-    }**.`;
-  } else if (
-    q.includes('qr') ||
-    q.includes('optique') ||
-    q.includes('caméra') ||
-    norm.includes('scanner')
-  ) {
-    featureAnswer = `La **capsule QR** permet d’envoyer un message sans internet :\n1. Écrivez votre message dans une discussion puis touchez **En QR**.\n2. Le destinataire ouvre **Scanner QR** et filme votre écran.\n3. Le message s’ajoute aussitôt dans sa conversation.`;
-  } else if (q.includes('p2p') || q.includes('webrtc') || q.includes('wi-fi') || q.includes('wifi')) {
-    featureAnswer = `Le **tunnel P2P local** relie deux appareils sur le même Wi-Fi ou partage de connexion, même sans internet :\n1. Touchez **P2P local** dans la discussion.\n2. L’un crée l’invitation QR (**ONDESP1:**), l’autre scanne et renvoie la réponse (**ONDESA1:**).\n3. Les messages et fichiers circulent ensuite en direct.`;
-  } else if (q.includes('appel') || q.includes('vidéo') || q.includes('video')) {
-    featureAnswer = `Pour appeler un contact :\n1. Ouvrez sa discussion puis touchez l’icône **Téléphone** (audio) ou **Caméra** (vidéo).\n2. Pour un **appel groupé**, ouvrez une discussion de groupe (réservé aux comptes certifiés Premium pour lancer l’appel).`;
-  } else if (
-    q.includes('notif') ||
-    q.includes('accus') ||
-    q.includes('reçu') ||
-    q.includes('recu')
-  ) {
-    featureAnswer = `Pour recevoir les notifications d’appels et d’accusés de réception :\n1. Touchez l’icône **Cloche** en haut de votre liste de discussions pour autoriser les notifications.\n2. Dès que le destinataire reçoit votre message, le statut passe à **Reçu par le destinataire**.`;
-  } else if (q.includes('install') || q.includes('télécharg') || norm.includes('telecharg')) {
-    featureAnswer = `Pour installer Ondes sur Android, iPhone, Windows ou Mac :\nTouchez le grand bouton **Installer l’app Ondes** affiché en haut de la barre latérale (ou dans *Mon profil*).`;
-  } else if (
-    q.includes('file') ||
-    q.includes('attente') ||
-    q.includes('hors ligne') ||
-    q.includes('avion')
-  ) {
-    featureAnswer = `Vous avez actuellement **${pendingCount} message${
-      pendingCount > 1 ? 's' : ''
-    }** en file d’attente.\nLorsque vous écrivez hors ligne, chaque message est enregistré dans l’onglet **File** et part automatiquement dès le retour d’internet.`;
-  } else if (
-    norm.includes('rencontre') ||
-    norm.includes('invit') ||
-    norm.includes('trouver')
-  ) {
-    featureAnswer = `L’espace **Ondes Rencontre** réunit tous les utilisateurs Ondes au même endroit :\n1. Ouvrez l’onglet **Rencontre**.\n2. Recherchez n’importe quel membre par son **nom** ou son identifiant **OND-XXXX**, puis touchez **Inviter**.\n3. Dès qu’il accepte l’invitation, vous êtes **ajoutés automatiquement dans le Répertoire** l’un de l’autre.`;
-  } else if (
-    norm.includes('ephemer') ||
-    norm.includes('auto-destruct') ||
-    norm.includes('autodestruct') ||
-    norm.includes('disparait') ||
-    norm.includes('1j') ||
-    norm.includes('7j') ||
-    norm.includes('30j')
-  ) {
-    featureAnswer = `Vous pouvez activer les **messages éphémères** directement dans la barre d’envoi d’une discussion :\n1. Touchez l’icône **Horloge / Sablier** près du champ texte.\n2. Choisissez la durée souhaitée : **30 secondes**, **1 jour**, **7 jours** ou **30 jours**.\n3. Chaque message envoyé avec cette option disparaît automatiquement à la fin du délai choisi.`;
-  } else if (
-    norm.includes('recherch') ||
-    norm.includes('chercher un mot') ||
-    norm.includes('retrouver') ||
-    norm.includes('scroller') ||
-    norm.includes('descendre')
-  ) {
-    featureAnswer = `Pour retrouver un message ou revenir en bas d’une longue discussion :\n1. Touchez l’icône **Loupe (Rechercher)** dans l’en-tête de la conversation puis tapez un mot pour naviguer d’un résultat à l’autre.\n2. Des **séparateurs de date** (*Aujourd’hui*, *Hier*…) indiquent chaque changement de jour.\n3. Si vous remontez loin dans l’historique, un bouton flottant **Bas** apparaît en bas à droite pour revenir immédiatement aux derniers messages.`;
-  } else if (
-    norm.includes('eco') ||
-    norm.includes('forfait') ||
-    norm.includes('debit') ||
-    norm.includes('econom')
-  ) {
-    featureAnswer = `Le **Mode Ultra-Éco** permet de consommer le minimum de Mo sur un petit forfait ou une connexion lente :\n1. Ouvrez **Mon profil** puis activez **Mode Ultra-Éco**.\n2. Les synchronisations en arrière-plan sont fortement espacées, vos photos envoyées sont plus légères, et les médias reçus ou Shorts TikTok ne se chargent que lorsque vous touchez dessus.`;
+  if (topic) {
+    featureAnswer = buildLocalizedTopicAnswer(
+      topic,
+      lang,
+      codeOrPlaceholder,
+      profile?.code,
+      pendingCount,
+      Boolean(isPremiumCertified)
+    );
   }
 
   if (featureAnswer) {
     if (isGreeting) {
-      const salutation = hasWord('bonsoir', 'bsr')
-        ? `Bonsoir${userFirstName} !`
-        : `Bonjour${userFirstName} !`;
+      const salutation =
+        lang === 'en'
+          ? `Hello${userFirstName}!`
+          : lang === 'de'
+          ? `Hallo${userFirstName}!`
+          : lang === 'zh'
+          ? `你好${userFirstName}！`
+          : hasWord('bonsoir', 'bsr')
+          ? `Bonsoir${userFirstName} !`
+          : `Bonjour${userFirstName} !`;
       return `${salutation}\n\n${featureAnswer}`;
     }
     return featureAnswer;
   }
 
   if (isGreeting && isHowAreYou) {
-    const salutation = hasWord('bonsoir', 'bsr')
-      ? `Bonsoir${userFirstName}`
-      : `Bonjour${userFirstName}`;
-    return `${salutation} ! Je vais très bien, merci. Comment puis-je vous aider sur **Ondes** aujourd’hui ?`;
+    switch (lang) {
+      case 'en':
+        return `Hello${userFirstName}! I'm doing great, thank you. How can I help you on **Ondes** today?`;
+      case 'de':
+        return `Hallo${userFirstName}! Mir geht es sehr gut, danke. Wie kann ich Ihnen heute bei **Ondes** helfen?`;
+      case 'zh':
+        return `你好${userFirstName}！我很好，谢谢你。今天在 **Ondes** 上有什么可以帮你的吗？`;
+      default: {
+        const salutation = hasWord('bonsoir', 'bsr')
+          ? `Bonsoir${userFirstName}`
+          : `Bonjour${userFirstName}`;
+        return `${salutation} ! Je vais très bien, merci. Comment puis-je vous aider sur **Ondes** aujourd’hui ?`;
+      }
+    }
   }
 
   if (isGreeting) {
-    const salutation = hasWord('bonsoir', 'bsr')
-      ? `Bonsoir${userFirstName}`
-      : hasWord('salut', 'slt', 'coucou', 'cc')
-      ? `Salut${userFirstName}`
-      : `Bonjour${userFirstName}`;
-    return `${salutation} ! Ravi de vous retrouver sur **Ondes**. En quoi puis-je vous aider aujourd’hui ?`;
+    switch (lang) {
+      case 'en':
+        return `Hello${userFirstName}! Great to see you on **Ondes**. How can I help you today?`;
+      case 'de':
+        return `Hallo${userFirstName}! Schön, Sie auf **Ondes** zu sehen. Wobei kann ich Ihnen heute helfen?`;
+      case 'zh':
+        return `你好${userFirstName}！很高兴在 **Ondes** 见到你，今天有什么我可以帮你的？`;
+      default: {
+        const salutation = hasWord('bonsoir', 'bsr')
+          ? `Bonsoir${userFirstName}`
+          : hasWord('salut', 'slt', 'coucou', 'cc')
+          ? `Salut${userFirstName}`
+          : `Bonjour${userFirstName}`;
+        return `${salutation} ! Ravi de vous retrouver sur **Ondes**. En quoi puis-je vous aider aujourd’hui ?`;
+      }
+    }
   }
 
   if (isHowAreYou) {
-    return `Je vais très bien, merci${userFirstName} ! Et vous ? Si vous avez une question sur l’utilisation d’**Ondes**, je suis à votre écoute.`;
+    switch (lang) {
+      case 'en':
+        return `I'm doing great, thank you${userFirstName}! How about you? If you have a question about **Ondes**, feel free to ask.`;
+      case 'de':
+        return `Mir geht es sehr gut, danke${userFirstName}! Und Ihnen? Wenn Sie eine Frage zu **Ondes** haben, helfe ich gerne.`;
+      case 'zh':
+        return `我很好，谢谢${userFirstName}！你呢？如果你有任何关于 **Ondes** 的问题，随时告诉我。`;
+      default:
+        return `Je vais très bien, merci${userFirstName} ! Et vous ? Si vous avez une question sur l’utilisation d’**Ondes**, je suis à votre écoute.`;
+    }
   }
 
   if (isThanks) {
-    return `Avec plaisir${userFirstName} ! N’hésitez pas si vous avez une autre question sur **Ondes**.`;
+    switch (lang) {
+      case 'en':
+        return `You're welcome${userFirstName}! Feel free to ask if you have another question about **Ondes**.`;
+      case 'de':
+        return `Gern geschehen${userFirstName}! Melden Sie sich gerne bei weiteren Fragen zu **Ondes**.`;
+      case 'zh':
+        return `不客气${userFirstName}！如果对 **Ondes** 还有其他问题，随时问我。`;
+      default:
+        return `Avec plaisir${userFirstName} ! N’hésitez pas si vous avez une autre question sur **Ondes**.`;
+    }
   }
 
   if (isGoodbye) {
-    return `À bientôt${userFirstName} sur **Ondes** ! Bonne continuation.`;
+    switch (lang) {
+      case 'en':
+        return `See you soon${userFirstName} on **Ondes**! Have a great day.`;
+      case 'de':
+        return `Bis bald${userFirstName} auf **Ondes**! Alles Gute weiterhin.`;
+      case 'zh':
+        return `回头见${userFirstName}，祝你在 **Ondes** 使用愉快！`;
+      default:
+        return `À bientôt${userFirstName} sur **Ondes** ! Bonne continuation.`;
+    }
   }
 
   if (isIdentityQuestion) {
-    return `Je suis **Sarcey Assistant**, votre guide intégré sur **Ondes**. Mon script contient uniquement les réponses liées au fonctionnement de l’application (contacts et **Répertoire**, messages hors ligne par QR/P2P, statuts 24h, appels et Premium).`;
+    switch (lang) {
+      case 'en':
+        return `I am **Sarcey Assistant**, your built-in guide on **Ondes**. My offline guide covers app features (contacts and **Directory**, offline QR/P2P messaging, 24h statuses, languages, calls, and Premium).`;
+      case 'de':
+        return `Ich bin der **Sarcey-Assistent**, Ihr integrierter Leitfaden für **Ondes**. Mein Offline-Leitfaden erklärt die App-Funktionen (Kontakte & **Verzeichnis**, Offline-Nachrichten per QR/P2P, 24h-Status, Sprachen, Anrufe und Premium).`;
+      case 'zh':
+        return `我是 **Sarcey 助手**，你的 **Ondes** 内置使用向导。我的离线指南涵盖应用功能（联系人与**通讯录**、二维码/P2P 离线消息、24小时动态、语言切换、通话及高级版）。`;
+      default:
+        return `Je suis **Sarcey Assistant**, votre guide intégré sur **Ondes**. Mon script contient uniquement les réponses liées au fonctionnement de l’application (contacts et **Répertoire**, messages hors ligne par QR/P2P, langues, statuts 24h, appels et Premium).`;
+    }
   }
 
-  return `Je suis sincèrement désolé${userFirstName}, mais dans mon script actuel je n’ai pas la réponse à cette question.\n\nJe ne peux répondre avec certitude qu’aux sujets prévus dans mon guide **Ondes** (connexion, **Répertoire OND**, statuts 24h, envois sans internet par QR ou P2P, appels et certification Premium). Essayez de reformuler si votre question concerne l’application.`;
+  switch (lang) {
+    case 'en':
+      return `I'm honestly sorry${userFirstName}, but my current offline guide does not have the answer to that question.\n\nI can only answer topics covered in my **Ondes** guide (sign-in, **OND Directory**, languages, 24h statuses, offline QR/P2P transfers, calls, and Premium). Try rephrasing if your question is about the app.`;
+    case 'de':
+      return `Es tut mir ehrlich leid${userFirstName}, aber in meinem aktuellen Offline-Leitfaden habe ich keine Antwort auf diese Frage.\n\nIch kann nur Themen aus meinem **Ondes**-Leitfaden beantworten (Anmeldung, **OND-Verzeichnis**, Sprachen, 24h-Status, Offline-Übertragung per QR/P2P, Anrufe und Premium). Formulieren Sie die Frage gerne neu, falls sie die App betrifft.`;
+    case 'zh':
+      return `非常抱歉${userFirstName}，我当前的离线指南中没有这个问题的答案。\n\n我只能确切回答 **Ondes** 指南中涵盖的功能（登录、**OND 通讯录**、语言切换、24小时动态、二维码/P2P 离线传输、通话与高级版）。如果问题与应用相关，请换个说法再试试。`;
+    default:
+      return `Je suis sincèrement désolé${userFirstName}, mais dans mon script actuel je n’ai pas la réponse à cette question.\n\nJe ne peux répondre avec certitude qu’aux sujets prévus dans mon guide **Ondes** (connexion, **Répertoire OND**, langues, statuts 24h, envois sans internet par QR ou P2P, appels et certification Premium). Essayez de reformuler si votre question concerne l’application.`;
+  }
+}
+
+function buildLocalizedTopicAnswer(
+  topic:
+    | 'language'
+    | 'groups'
+    | 'premium'
+    | 'passphrase'
+    | 'auth'
+    | 'directory'
+    | 'shorts'
+    | 'status'
+    | 'multidevice'
+    | 'attachments'
+    | 'contacts'
+    | 'qr'
+    | 'p2p'
+    | 'calls'
+    | 'notifications'
+    | 'install'
+    | 'outbox'
+    | 'rencontre'
+    | 'ephemeral'
+    | 'search'
+    | 'eco',
+  lang: AppLanguage,
+  codeOrPlaceholder: string,
+  profileCode: string | undefined,
+  pendingCount: number,
+  isPremiumCertified: boolean
+): string {
+  if (lang === 'en') {
+    switch (topic) {
+      case 'language':
+        return `You can switch Ondes and **Sarcey Assistant** between **Français**, **English**, **Deutsch**, and **中文** at any time:\n1. Use the **FR / EN / DE / 中文** selector right in the header of **Sarcey Assistant**.\n2. Or open **My Ondes Identity** (your profile icon at the top) and pick a language in **App Language**, or switch from the **Login screen**.`;
+      case 'groups':
+        return `**Group chats** and **group audio/video calls** are unlocked for **Ondes Premium verified** accounts:\n1. Once verified (${
+          isPremiumCertified ? 'already active on your account!' : 'via the **Premium** button'
+        }), tap **New group** at the top of your chat list.\n2. Pick your contacts and open the group chat to message or start a group audio/video call.\n3. Invited friends can still join an active group call even without Premium.`;
+      case 'premium':
+        return `**Ondes Premium** adds a blue verified badge next to your name and unlocks **groups**, **group calls**, and **6 custom themes**:\n1. Tap **Premium** under your profile.\n2. Enter a reserved activation code if you have one.\n3. Otherwise pay **1,500 FCFA/month** via Mobile Money to **+242 06 428 33 08** and submit your phone number and transaction reference for verification.`;
+      case 'passphrase':
+        return `If a message says **"Protected by passphrase"**, the sender set a shared passphrase on your contact card:\n1. Ask them for the passphrase to unlock earlier messages.\n2. For future messages to open directly, the sender can open your contact card, tap **Disable** under *Passphrase encryption*, and save.\n3. By default on Ondes, this option is turned off.`;
+      case 'auth':
+        return `You can sign in immediately with three options:\n1. **Google** in one click.\n2. **Email** with your email address and password.\n3. **Phone (+242)**: choose *Congo (+242)*, enter your number (e.g. **06 123 45 67**) and password to sign up or sign in without waiting for an SMS.`;
+      case 'directory':
+        return `The **Directory** tab stores all your Ondes contacts:\n1. Open **Directory** and enter your contact's name and **OND-XXXX** code (or scan their QR card).\n2. Saved OND contacts appear directly in **Chats** so you can start a conversation in one tap.`;
+      case 'shorts':
+        return `In the **Shorts** tab, you can:\n1. Paste a TikTok link (*tiktok.com* or *vm.tiktok.com*) via **Add TikTok** (internet required).\n2. Import your own short videos (.mp4, .webm) via **Local video** to watch even offline.\n3. Share any Short in a chat or as a QR code (**ONDESH1:**).`;
+      case 'status':
+        return `To post or refresh a 24-hour status:\n1. Tap **My status** in the *24h Statuses* bar above your chats (supports text, photo, or voice memo, plus heart likes).\n2. If statuses look out of sync between devices, tap **Refresh** in the top bar.`;
+      case 'multidevice':
+        return `To use and sync your account on multiple devices:\n1. Open **My Profile** then **Multi-device** to show your linking QR (**ONDESYNC1:**) and secret key.\n2. On your second device, scan that QR via **Scan QR** (or enter code **${codeOrPlaceholder}** and the key).\n3. Tap **Refresh** at the top to force immediate sync of messages, contacts, and statuses.`;
+      case 'attachments':
+        return `To send and play files, drawings, or voice memos:\n1. Inside a chat, use the **Paperclip** (PDF, text, audio, video up to 6 MB), **Image**, **Express Drawing**, or **Mic**.\n2. Voice memos play directly inside the message bubble (with voice effects and 1× / 1.5× / 2× speed) and documents include a **Read** button.`;
+      case 'contacts':
+        return `To add an Ondes contact:\n1. Open **Directory** or tap **+** next to search in **Chats**.\n2. Enter their name and Ondes ID (e.g. **OND-7C2E**) or scan their QR card.\n3. Your own ID is **${
+          profileCode ?? 'shown in My Profile'
+        }**.`;
+      case 'qr':
+        return `**QR capsules** let you send a message without internet:\n1. Type your message in a chat and tap **Send QR**.\n2. The recipient opens **Scan QR** and points their camera at your screen.\n3. The message is added directly to their chat.`;
+      case 'p2p':
+        return `The **local P2P tunnel** connects two devices on the same Wi-Fi or hotspot, even offline:\n1. Tap **Local P2P** inside the chat.\n2. One device creates the QR invite (**ONDESP1:**); the other scans it and returns the reply QR (**ONDESA1:**).\n3. Messages and files then flow live.`;
+      case 'calls':
+        return `To call a contact:\n1. Open their chat and tap the **Phone** (audio) or **Camera** (video) icon.\n2. For a **group call**, open a group chat (Premium verification is required to start the call).`;
+      case 'notifications':
+        return `To receive call notifications and delivery receipts:\n1. Tap the **Bell** icon at the top of your chat list to allow notifications.\n2. Once delivered to the recipient, the message status updates to **Delivered**.`;
+      case 'install':
+        return `To install Ondes on Android, iPhone, Windows, or Mac:\nTap the **Install Ondes app** button shown in the sidebar (or inside *My Profile*).`;
+      case 'outbox':
+        return `You currently have **${pendingCount} message${
+          pendingCount === 1 ? '' : 's'
+        }** in the outbox.\nWhen you send offline, each message is saved in the **Outbox** tab and sent automatically as soon as internet returns.`;
+      case 'rencontre':
+        return `The **Rencontre / Meet** space brings Ondes users together:\n1. Open the **Rencontre** tab.\n2. Search any member by **name** or **OND-XXXX** ID, then tap **Invite**.\n3. Once accepted, you are **automatically added to each other's Directory**.`;
+      case 'ephemeral':
+        return `You can turn on **ephemeral messages** right in the chat composer:\n1. Tap the **Timer / Hourglass** icon next to the text box.\n2. Pick the duration: **30 seconds**, **1 day**, **7 days**, or **30 days**.\n3. Every message sent with it disappears automatically once the timer expires.`;
+      case 'search':
+        return `To find a message or jump back to the bottom of a long chat:\n1. Tap the **Magnifying glass (Search)** icon in the chat header and type a word to step through matches.\n2. **Date separators** (*Today*, *Yesterday*…) mark each day.\n3. When scrolling up, a floating **Bottom** button appears at the bottom-right to jump straight to the latest messages.`;
+      case 'eco':
+        return `**Ultra-Eco Mode** minimizes mobile data usage on slow connections:\n1. Open **My Profile** and turn on **Ultra-Eco Mode**.\n2. Background sync runs less often, outgoing photos are lighter, and incoming media or TikTok Shorts load only when tapped.`;
+    }
+  }
+
+  if (lang === 'de') {
+    switch (topic) {
+      case 'language':
+        return `Sie können Ondes und den **Sarcey-Assistenten** jederzeit zwischen **Français**, **English**, **Deutsch** und **中文** umschalten:\n1. Nutzen Sie den Umschalter **FR / EN / DE / 中文** direkt in der Kopfzeile des **Sarcey-Assistenten**.\n2. Oder öffnen Sie **Meine Ondes-Identität** (Profilsymbol oben) unter **App-Sprache** bzw. auf dem **Anmeldebildschirm**.`;
+      case 'groups':
+        return `**Gruppenchats** und **Audio-/Video-Gruppenanrufe** stehen für **Ondes Premium verifizierte** Konten bereit:\n1. Nach der Verifizierung (${
+          isPremiumCertified ? 'auf Ihrem Konto bereits aktiv!' : 'über die Schaltfläche **Premium**'
+        }) tippen Sie oben in den Chats auf **Neue Gruppe**.\n2. Wählen Sie Kontakte aus, um zu schreiben oder einen Gruppenanruf zu starten.\n3. Eingeladene Mitglieder können einem laufenden Gruppenanruf auch ohne Premium beitreten.`;
+      case 'premium':
+        return `**Ondes Premium** zeigt ein blaues Verifizierungsabzeichen neben Ihrem Namen und schaltet **Gruppen**, **Gruppenanrufe** und **6 Designs** frei:\n1. Tippen Sie unter Ihrem Profil auf **Premium**.\n2. Geben Sie einen Aktivierungscode ein, falls Sie einen besitzen.\n3. Oder zahlen Sie **1.500 FCFA/Monat** per Mobile Money an **+242 06 428 33 08** und senden Sie Nummer sowie Transaktionsreferenz zur Freischaltung.`;
+      case 'passphrase':
+        return `Wenn eine Nachricht **„Durch Passphrase geschützt“** anzeigt, hat der Absender ein gemeinsames Passwort in Ihrer Kontaktkarte hinterlegt:\n1. Fragen Sie nach dieser Passphrase, um ältere Nachrichten zu entsperren.\n2. Damit neue Nachrichten direkt lesbar sind, kann der Absender Ihre Kontaktkarte öffnen, unter *Passphrase-Verschlüsselung* auf **Deaktivieren** tippen und speichern.\n3. Standardmäßig ist diese Option deaktiviert.`;
+      case 'auth':
+        return `Die Anmeldung funktioniert sofort auf drei Wegen:\n1. **Google** mit einem Klick.\n2. **Per E-Mail** mit Adresse und Passwort.\n3. **Per Telefon (+242)**: *Kongo (+242)* wählen, Nummer (z. B. **06 123 45 67**) und Passwort eingeben – ohne Warten auf eine SMS.`;
+      case 'directory':
+        return `Im Tab **Verzeichnis** speichern Sie alle Ondes-Kontakte:\n1. Öffnen Sie **Verzeichnis** und geben Sie Name und **OND-XXXX**-Code ein (oder scannen Sie den QR-Code).\n2. Gespeicherte Kontakte erscheinen direkt unter **Chats** für den Start mit einem Tipp.`;
+      case 'shorts':
+        return `Im Tab **Shorts** können Sie:\n1. Einen TikTok-Link (*tiktok.com* oder *vm.tiktok.com*) über **TikTok hinzufügen** einfügen (Internet nötig).\n2. Eigene Kurzvideos (.mp4, .webm) über **Lokales Video** importieren und auch offline abspielen.\n3. Jeden Short im Chat oder als QR-Code (**ONDESH1:**) teilen.`;
+      case 'status':
+        return `Um einen 24-Stunden-Status zu posten oder zu aktualisieren:\n1. Tippen Sie auf **Mein Status** in der Leiste *24h-Status* über Ihren Chats (Text, Foto oder Sprachmemo, mit Herz-Likes).\n2. Bei Verzögerungen zwischen Geräten tippen Sie oben auf **Aktualisieren**.`;
+      case 'multidevice':
+        return `So nutzen und synchronisieren Sie Ihr Konto auf mehreren Geräten:\n1. Öffnen Sie **Mein Profil** → **Multi-Gerät**, um Ihren Verknüpfungs-QR (**ONDESYNC1:**) und geheimen Schlüssel anzuzeigen.\n2. Scannen Sie diesen QR auf dem zweiten Gerät via **QR scannen** (oder geben Sie **${codeOrPlaceholder}** und den Schlüssel ein).\n3. Tippen Sie oben auf **Aktualisieren**, um Nachrichten, Kontakte und Status sofort abzugleichen.`;
+      case 'attachments':
+        return `Zum Senden und Abspielen von Dateien, Zeichnungen oder Sprachmemos:\n1. Nutzen Sie im Chat die **Büroklammer** (PDF, Text, Audio, Video bis 6 MB), **Bild**, **Schnellzeichnung** oder **Mikrofon**.\n2. Sprachmemos laufen direkt in der Sprechblase (mit Stimmeffekten und 1× / 1.5× / 2× Tempo), Dokumente bieten **Lesen**.`;
+      case 'contacts':
+        return `So fügen Sie einen Ondes-Kontakt hinzu:\n1. Öffnen Sie **Verzeichnis** oder tippen Sie auf **+** neben der Suche in **Chats**.\n2. Geben Sie Name und Ondes-ID (z. B. **OND-7C2E**) ein oder scannen Sie die QR-Karte.\n3. Ihre eigene ID lautet **${
+          profileCode ?? 'sichtbar unter Mein Profil'
+        }**.`;
+      case 'qr':
+        return `Mit **QR-Kapseln** senden Sie Nachrichten auch ohne Internet:\n1. Schreiben Sie Ihre Nachricht im Chat und tippen Sie auf **Als QR**.\n2. Der Empfänger öffnet **QR scannen** und filmt Ihren Bildschirm.\n3. Die Nachricht erscheint sofort in seinem Chat.`;
+      case 'p2p':
+        return `Der **lokale P2P-Tunnel** verbindet zwei Geräte im selben WLAN/Hotspot, auch offline:\n1. Tippen Sie im Chat auf **Lokales P2P**.\n2. Ein Gerät erstellt die QR-Einladung (**ONDESP1:**), das andere scannt und sendet die Antwort (**ONDESA1:**).\n3. Danach fließen Nachrichten und Dateien direkt.`;
+      case 'calls':
+        return `So rufen Sie einen Kontakt an:\n1. Öffnen Sie den Chat und tippen Sie auf **Telefon** (Audio) oder **Kamera** (Video).\n2. Für einen **Gruppenanruf** öffnen Sie einen Gruppenchat (zum Starten ist Premium erforderlich).`;
+      case 'notifications':
+        return `Für Anrufbenachrichtigungen und Empfangsbestätigungen:\n1. Tippen Sie oben in der Chatliste auf das **Glocken**-Symbol, um Benachrichtigungen zu erlauben.\n2. Sobald der Empfänger Ihre Nachricht erhält, wechselt der Status auf **Zugestellt**.`;
+      case 'install':
+        return `So installieren Sie Ondes auf Android, iPhone, Windows oder Mac:\nTippen Sie auf **Ondes-App installieren** in der Seitenleiste (oder unter *Mein Profil*).`;
+      case 'outbox':
+        return `Sie haben aktuell **${pendingCount} Nachricht${
+          pendingCount === 1 ? '' : 'en'
+        }** in der Warteschlange.\nOffline geschriebene Nachrichten werden im Tab **Warteschlange** gesichert und automatisch gesendet, sobald wieder Internet besteht.`;
+      case 'rencontre':
+        return `Der Bereich **Begegnung** vereint alle Ondes-Nutzer an einem Ort:\n1. Öffnen Sie den Tab **Begegnung**.\n2. Suchen Sie nach **Name** oder **OND-XXXX**-Code und tippen Sie auf **Einladen**.\n3. Nach der Annahme werden Sie **automatisch gegenseitig ins Verzeichnis eingetragen**.`;
+      case 'ephemeral':
+        return `**Flüchtige Nachrichten** aktivieren Sie direkt in der Eingabeleiste:\n1. Tippen Sie auf das **Sanduhr-/Uhr-Symbol** neben dem Textfeld.\n2. Wählen Sie **30 Sekunden**, **1 Tag**, **7 Tage** oder **30 Tage**.\n3. Jede so gesendete Nachricht verschwindet automatisch nach Ablauf der Zeit.`;
+      case 'search':
+        return `So finden Sie eine Nachricht oder springen in langen Chats nach unten:\n1. Tippen Sie oben im Chat auf die **Lupe (Suchen)** und geben Sie ein Wort ein, um zwischen Treffern zu wechseln.\n2. **Datumstrenner** (*Heute*, *Gestern*…) markieren jeden Tag.\n3. Beim Hochscrollen erscheint unten rechts eine schwebende Schaltfläche **Nach unten**.`;
+      case 'eco':
+        return `Der **Ultra-Sparmodus** reduziert den Datenverbrauch bei schwachem Netz:\n1. Öffnen Sie **Mein Profil** und aktivieren Sie **Ultra-Sparmodus**.\n2. Hintergrund-Sync läuft seltener, gesendete Fotos werden stärker komprimiert und empfangene Medien/Shorts laden erst beim Antippen.`;
+    }
+  }
+
+  if (lang === 'zh') {
+    switch (topic) {
+      case 'language':
+        return `你可以随时在 **Français**、**English**、**Deutsch** 和 **中文** 之间切换 Ondes 与 **Sarcey 助手** 的语言：\n1. 直接点击 **Sarcey 助手** 顶部栏中的 **FR / EN / DE / 中文** 按钮。\n2. 也可以打开 **我的 Ondes 身份**（顶部头像）选择 **应用语言**，或在 **登录界面** 切换。`;
+      case 'groups':
+        return `**群聊** 与 **群组语音/视频通话** 面向 **Ondes 高级版认证账号** 开放：\n1. 认证生效后（${
+          isPremiumCertified ? '你的账号已启用！' : '可通过 **高级版** 按钮开通'
+        }），点击聊天列表顶部的 **新建群聊**。\n2. 选择联系人并进入群聊即可发消息或发起群组音视频通话。\n3. 被邀请的好友即使未开通高级版，也可以加入进行中的群通话。`;
+      case 'premium':
+        return `**Ondes 高级版** 会在你的名字旁显示蓝色认证徽章，并解锁 **群聊**、**群通话** 与 **6 套个性主题**：\n1. 点击个人资料下的 **高级版**。\n2. 如果你有激活码，可直接输入激活。\n3. 否则可通过 Mobile Money 向 **+242 06 428 33 08** 支付 **1,500 FCFA/月**，并提交手机号和交易参考号完成审核。`;
+      case 'passphrase':
+        return `如果消息显示 **“受密语保护的消息”**，说明发送方在你的联系人卡片中设置了共享密语：\n1. 向对方询问该密语即可解密查看旧消息。\n2. 若希望后续消息直接可见，可请发送方打开你的联系人卡片，在 *密语加密* 中点击 **关闭** 并保存。\n3. Ondes 默认不开启此选项。`;
+      case 'auth':
+        return `你可以通过以下三种方式立即登录或注册：\n1. **Google** 一键登录。\n2. **邮箱** + 密码。\n3. **手机号 (+242)**：选择 *Congo (+242)*，输入号码（如 **06 123 45 67**）和密码即可直接注册或登录，无需等待短信验证码。`;
+      case 'directory':
+        return `**通讯录** 标签用于保存你的所有 Ondes 联系人：\n1. 打开 **通讯录**，输入对方姓名和 **OND-XXXX** 编号（或扫描对方二维码）。\n2. 保存后，联系人会直接出现在 **聊天** 列表中，点击即可开始对话。`;
+      case 'shorts':
+        return `在 **短视频 (Shorts)** 标签中，你可以：\n1. 通过 **添加 TikTok** 粘贴 TikTok 链接（需联网）。\n2. 通过 **本地视频** 导入自己的短视频（.mp4、.webm），无网络也能播放。\n3. 将任意短视频分享到聊天或生成二维码（**ONDESH1:**）。`;
+      case 'status':
+        return `发布或刷新 24 小时动态：\n1. 点击聊天列表上方 *24小时动态* 栏中的 **我的动态**（支持文字、照片、语音备忘录及爱心点赞）。\n2. 若多设备间动态未同步，可点击顶部 **刷新** 按钮。`;
+      case 'multidevice':
+        return `在多台设备上同步使用同一账号：\n1. 打开 **我的资料** → **多设备**，查看关联二维码（**ONDESYNC1:**）与密钥。\n2. 在另一台设备上点击 **扫描二维码** 扫码（或输入编号 **${codeOrPlaceholder}** 与密钥）。\n3. 点击顶部 **刷新** 即可立即同步消息、联系人和动态。`;
+      case 'attachments':
+        return `发送和查看文件、画板与语音消息：\n1. 在聊天框中使用 **回形针**（支持最大 6 MB 的 PDF、文本、音频、视频）、**图片**、**手绘涂鸦** 或 **麦克风**。\n2. 语音消息可直接在气泡内播放（支持变声特效与 1× / 1.5× / 2× 倍速），文档支持点击 **阅读**。`;
+      case 'contacts':
+        return `添加 Ondes 联系人：\n1. 打开 **通讯录**，或在 **聊天** 搜索栏旁点击 **+**。\n2. 输入对方姓名和 Ondes ID（如 **OND-7C2E**）或扫描其二维码名片。\n3. 你的个人 ID 是 **${
+          profileCode ?? '可在我的资料中查看'
+        }**。`;
+      case 'qr':
+        return `**二维码胶囊** 让你在无网络时也能发送消息：\n1. 在聊天框输入内容后点击 **生成二维码**。\n2. 对方打开 **扫描二维码** 对准你的屏幕。\n3. 消息会立即写入对方的对话记录中。`;
+      case 'p2p':
+        return `**本地 P2P 通道** 可在同一 Wi-Fi 或热点下无网直连传输：\n1. 在聊天中点击 **本地 P2P**。\n2. 一台设备生成邀请二维码（**ONDESP1:**），另一台扫码后回传应答码（**ONDESA1:**）。\n3. 连接建立后即可实时收发消息和文件。`;
+      case 'calls':
+        return `拨打音视频通话：\n1. 打开对方聊天窗口，点击顶部的 **电话**（语音）或 **摄像头**（视频）图标。\n2. 如需 **群组通话**，请打开群聊界面（发起群通话需具备高级版认证）。`;
+      case 'notifications':
+        return `接收通话通知与送达回执：\n1. 点击聊天列表顶部的 **铃铛** 图标开启消息通知权限。\n2. 对方收到消息后，消息状态会自动更新为 **已送达**。`;
+      case 'install':
+        return `在 Android、iPhone、Windows 或 Mac 上安装 Ondes：\n点击侧边栏顶部（或 *我的资料* 中）的 **安装 Ondes 应用** 按钮即可。`;
+      case 'outbox':
+        return `你当前有 **${pendingCount} 条消息** 位于待发送队列中。\n在离线状态下发送的消息会保存在 **待发** 标签内，网络恢复后会自动完成发送。`;
+      case 'rencontre':
+        return `**发现 / 遇见** 空间汇集了所有 Ondes 用户：\n1. 打开 **发现** 标签。\n2. 按 **昵称** 或 **OND-XXXX** 编号搜索成员并点击 **邀请**。\n3. 对方接受后，双方会 **自动互相添加到通讯录** 中。`;
+      case 'ephemeral':
+        return `你可以直接在聊天输入栏开启 **阅后即焚消息**：\n1. 点击输入框旁的 **沙漏/计时器** 图标。\n2. 选择保留时长：**30 秒**、**1 天**、**7 天** 或 **30 天**。\n3. 启用后发送的消息将在倒计时结束时自动销毁。`;
+      case 'search':
+        return `查找聊天内容或快速回到底部：\n1. 点击聊天窗口顶部的 **放大镜（搜索）** 图标，输入关键词即可逐条跳转结果。\n2. 聊天中会自动显示 **日期分隔线**（*今天*、*昨天* 等）。\n3. 向上翻看历史记录时，右下角会出现悬浮 **回到底部** 按钮。`;
+      case 'eco':
+        return `**极简省流模式** 适合弱网或流量有限时使用：\n1. 打开 **我的资料** 并开启 **极简省流模式**。\n2. 系统会降低后台同步频率、进一步压缩发送的图片，收到的媒体和 TikTok 短视频仅在你点击后才加载。`;
+    }
+  }
+
+  // Default: French
+  switch (topic) {
+    case 'language':
+      return `Vous pouvez changer la langue d’Ondes et de **Sarcey Assistant** à tout moment (**Français**, **English**, **Deutsch**, **中文**) :\n1. Utilisez le sélecteur **FR / EN / DE / 中文** directement dans l’en-tête de **Sarcey Assistant**.\n2. Ou ouvrez **Mon identité Ondes** (icône profil en haut) rubrique **Langue de l’application**, ou changez dès l’**écran de connexion**.`;
+    case 'groups':
+      return `Les **groupes de chat** et les **appels audio/vidéo groupés** sont réservés aux comptes **certifiés Ondes Premium** :\n1. Une fois votre compte certifié (${
+        isPremiumCertified ? 'déjà actif sur votre compte !' : 'via le bouton **Premium**'
+      }), touchez l’icône **Nouveau groupe** en haut de vos discussions.\n2. Sélectionnez vos contacts et ouvrez la conversation de groupe pour écrire ou lancer un appel audio/vidéo groupé.\n3. Les membres que vous invitez peuvent rejoindre l’appel même s’ils ne sont pas encore certifiés.`;
+    case 'premium':
+      return `**Ondes Premium** affiche un badge bleu certifié à côté de votre nom et débloque les **groupes**, les **appels groupés** et **6 thèmes personnalisés** :\n1. Touchez **Premium** sous votre profil.\n2. Si vous avez un code d’activation réservé, saisissez-le directement.\n3. Sinon, réglez **1 500 FCFA/mois** via Mobile Money au **+242 06 428 33 08** puis envoyez votre numéro et référence de transaction pour validation.`;
+    case 'passphrase':
+      return `Si un message affiche **« Message protégé par phrase secrète »**, cela signifie que l’expéditeur a configuré un mot de passe partagé sur votre fiche contact :\n1. Demandez-lui cette phrase secrète pour débloquer l’ancien message.\n2. Pour que les prochains messages soient lisibles directement, l’expéditeur peut ouvrir votre fiche contact, toucher **Désactiver** dans *Chiffrement par phrase secrète* puis enregistrer.\n3. Par défaut sur Ondes, cette option est désactivée pour éviter tout blocage involontaire.`;
+    case 'auth':
+      return `La connexion fonctionne immédiatement avec trois méthodes :\n1. **Google** en un clic.\n2. **Par e-mail** avec votre adresse et mot de passe.\n3. **Par téléphone (+242)** : choisissez *Congo (+242)*, saisissez votre numéro (ex. **06 123 45 67**) et votre mot de passe pour vous inscrire ou vous connecter sans attendre de SMS.`;
+    case 'directory':
+      return `L’onglet **Répertoire** sert à enregistrer tous vos contacts Ondes :\n1. Ouvrez **Répertoire** puis saisissez le nom et le code **OND-XXXX** de votre correspondant (ou scannez son QR).\n2. Une fois enregistrés, vos contacts OND apparaissent directement dans l’écran **Chats** pour démarrer une discussion en un clic.`;
+    case 'shorts':
+      return `Dans l’onglet **Shorts**, vous pouvez :\n1. Coller un lien TikTok (*tiktok.com* ou *vm.tiktok.com*) via **Ajouter TikTok** (internet requis).\n2. Importer vos propres vidéos courtes (.mp4, .webm) via **Vidéo locale** pour les lire même hors ligne.\n3. Partager n’importe quel Short dans une discussion ou en QR code (**ONDESH1:**).`;
+    case 'status':
+      return `Pour publier ou actualiser un statut valable 24 heures :\n1. Touchez **Mon statut** dans le bandeau *Statuts 24h* au-dessus de vos contacts (avec texte, photo ou mémo vocal, et possibilité d’aimer avec le cœur).\n2. En cas de décalage entre appareils, touchez **Actualiser** dans la barre du haut ou sur le bandeau des statuts.`;
+    case 'multidevice':
+      return `Pour utiliser et synchroniser votre compte sur plusieurs appareils :\n1. Ouvrez **Mon profil** puis l’onglet **Multi-appareils** pour afficher votre QR de liaison (**ONDESYNC1:**) et votre clé secrète.\n2. Sur le second appareil, scannez ce QR via **Scanner QR** (ou saisissez le code **${codeOrPlaceholder}** et la clé).\n3. Utilisez le bouton **Actualiser** en haut pour forcer la mise à jour immédiate des messages, contacts et statuts.`;
+    case 'attachments':
+      return `Pour envoyer et lire des fichiers, dessins ou vocaux :\n1. Dans une discussion, utilisez le **Trombone** (PDF, texte, audio, vidéo jusqu’à 6 Mo), l’**Image**, le **Dessin express** ou le **Micro**.\n2. Les mémos vocaux se lisent directement dans la bulle (avec effets de voix et vitesse 1× / 1.5× / 2×) et les documents disposent d’un bouton **Lire**.`;
+    case 'contacts':
+      return `Pour ajouter un contact Ondes :\n1. Ouvrez **Répertoire** ou touchez **+** à droite de la recherche dans **Chats**.\n2. Entrez son nom et son code Ondes (ex. **OND-7C2E**) ou scannez sa carte QR.\n3. Votre propre identifiant est **${
+        profileCode ?? 'visible dans Mon profil'
+      }**.`;
+    case 'qr':
+      return `La **capsule QR** permet d’envoyer un message sans internet :\n1. Écrivez votre message dans une discussion puis touchez **En QR**.\n2. Le destinataire ouvre **Scanner QR** et filme votre écran.\n3. Le message s’ajoute aussitôt dans sa conversation.`;
+    case 'p2p':
+      return `Le **tunnel P2P local** relie deux appareils sur le même Wi-Fi ou partage de connexion, même sans internet :\n1. Touchez **P2P local** dans la discussion.\n2. L’un crée l’invitation QR (**ONDESP1:**), l’autre scanne et renvoie la réponse (**ONDESA1:**).\n3. Les messages et fichiers circulent ensuite en direct.`;
+    case 'calls':
+      return `Pour appeler un contact :\n1. Ouvrez sa discussion puis touchez l’icône **Téléphone** (audio) ou **Caméra** (vidéo).\n2. Pour un **appel groupé**, ouvrez une discussion de groupe (réservé aux comptes certifiés Premium pour lancer l’appel).`;
+    case 'notifications':
+      return `Pour recevoir les notifications d’appels et d’accusés de réception :\n1. Touchez l’icône **Cloche** en haut de votre liste de discussions pour autoriser les notifications.\n2. Dès que le destinataire reçoit votre message, le statut passe à **Reçu par le destinataire**.`;
+    case 'install':
+      return `Pour installer Ondes sur Android, iPhone, Windows ou Mac :\nTouchez le grand bouton **Installer l’app Ondes** affiché en haut de la barre latérale (ou dans *Mon profil*).`;
+    case 'outbox':
+      return `Vous avez actuellement **${pendingCount} message${
+        pendingCount > 1 ? 's' : ''
+      }** en file d’attente.\nLorsque vous écrivez hors ligne, chaque message est enregistré dans l’onglet **File** et part automatiquement dès le retour d’internet.`;
+    case 'rencontre':
+      return `L’espace **Ondes Rencontre** réunit tous les utilisateurs Ondes au même endroit :\n1. Ouvrez l’onglet **Rencontre**.\n2. Recherchez n’importe quel membre par son **nom** ou son identifiant **OND-XXXX**, puis touchez **Inviter**.\n3. Dès qu’il accepte l’invitation, vous êtes **ajoutés automatiquement dans le Répertoire** l’un de l’autre.`;
+    case 'ephemeral':
+      return `Vous pouvez activer les **messages éphémères** directement dans la barre d’envoi d’une discussion :\n1. Touchez l’icône **Horloge / Sablier** près du champ texte.\n2. Choisissez la durée souhaitée : **30 secondes**, **1 jour**, **7 jours** ou **30 jours**.\n3. Chaque message envoyé avec cette option disparaît automatiquement à la fin du délai choisi.`;
+    case 'search':
+      return `Pour retrouver un message ou revenir en bas d’une longue discussion :\n1. Touchez l’icône **Loupe (Rechercher)** dans l’en-tête de la conversation puis tapez un mot pour naviguer d’un résultat à l’autre.\n2. Des **séparateurs de date** (*Aujourd’hui*, *Hier*…) indiquent chaque changement de jour.\n3. Si vous remontez loin dans l’historique, un bouton flottant **Bas** apparaît en bas à droite pour revenir immédiatement aux derniers messages.`;
+    case 'eco':
+      return `Le **Mode Ultra-Éco** permet de consommer le minimum de Mo sur un petit forfait ou une connexion lente :\n1. Ouvrez **Mon profil** puis activez **Mode Ultra-Éco**.\n2. Les synchronisations en arrière-plan sont fortement espacées, vos photos envoyées sont plus légères, et les médias reçus ou Shorts TikTok ne se chargent que lorsque vous touchez dessus.`;
+  }
 }
 
 export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
@@ -346,14 +989,16 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
   onOpenScanner,
   onClose,
 }) => {
+  const { lang, locale, setLang } = useI18n();
+  const ui = SARCEY_UI[lang];
+  const quickPrompts = QUICK_PROMPTS_BY_LANG[lang];
+
   const storageKey = `ondes_sarcey_chat_${profile?.code ?? 'local'}`;
 
-  const createWelcomeMessage = (): AssistantMessage => ({
+  const createWelcomeMessage = (targetLang: AppLanguage = lang): AssistantMessage => ({
     id: 'sarcey-welcome',
     role: 'assistant',
-    text: `Bonjour${
-      profile?.name && profile.name !== 'Mon appareil' ? ` **${profile.name}**` : ''
-    } ! Je suis **Sarcey Assistant**, votre guide Ondes à jour.\nPosez-moi vos questions sur la connexion **+242 / e-mail**, les **messages éphémères (1j, 7j, 30j)**, la **recherche dans les discussions**, les **groupes Premium**, ou les transferts **QR / P2P sans internet**.`,
+    text: buildWelcomeText(targetLang, profile),
     source: 'local',
     createdAt: Date.now(),
   });
@@ -370,7 +1015,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
     } catch {
       // ignore storage errors
     }
-    return [createWelcomeMessage()];
+    return [createWelcomeMessage(lang)];
   };
 
   const [messages, setMessages] = useState<AssistantMessage[]>(() =>
@@ -393,6 +1038,22 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
       setErrorMsg('');
     }
   }, [storageKey]);
+
+  // Keep the initial welcome card synchronized whenever the user switches language or updates profile name
+  useEffect(() => {
+    const nextWelcomeText = buildWelcomeText(lang, profile);
+    setMessages((prev) => {
+      let changed = false;
+      const updated = prev.map((m) => {
+        if (m.id === 'sarcey-welcome' && m.text !== nextWelcomeText) {
+          changed = true;
+          return { ...m, text: nextWelcomeText };
+        }
+        return m;
+      });
+      return changed ? updated : prev;
+    });
+  }, [lang, profile?.name]);
 
   useEffect(() => {
     if (loadedKeyRef.current !== storageKey) return;
@@ -448,6 +1109,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
         pendingCount,
         isOnline,
         stream: useStream,
+        lang,
       }),
     });
 
@@ -455,7 +1117,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as { error?: string };
       const err = new Error(
-        errData.error ?? 'Impossible de joindre Sarcey Assistant pour le moment.'
+        errData.error ?? ui.unavailableError
       ) as Error & { status?: number };
       err.status = res.status;
       throw err;
@@ -531,16 +1193,14 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
       }
       if (!accumulated.trim()) {
         setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
-        throw new Error('Réponse vide reçue du service.');
+        throw new Error(ui.emptyReplyError);
       }
       return { streamedText: true };
     }
 
     const data = (await res.json()) as { reply?: string; error?: string };
     if (!data.reply) {
-      throw new Error(
-        data.error ?? 'Impossible de joindre Sarcey Assistant pour le moment.'
-      );
+      throw new Error(data.error ?? ui.unavailableError);
     }
     setMessages((prev) => [
       ...prev,
@@ -578,7 +1238,8 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
         question,
         profile,
         pendingCount,
-        isPremiumCertified
+        isPremiumCertified,
+        lang
       );
       setMessages((prev) => [
         ...prev,
@@ -637,13 +1298,9 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
         setMessages((prev) =>
           prev.filter((m) => !(m.id === assistantMsgId && !m.text.trim()))
         );
-        setErrorMsg('La requête a pris trop de temps. Vous pouvez réessayer.');
+        setErrorMsg(ui.timeoutError);
       } else {
-        setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : 'Erreur de connexion à Sarcey Assistant.'
-        );
+        setErrorMsg(err instanceof Error ? err.message : ui.connectError);
       }
     } finally {
       window.clearTimeout(timeoutId);
@@ -660,7 +1317,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
     setLoading(false);
     setStreamingId(null);
     setErrorMsg('');
-    const welcome = createWelcomeMessage();
+    const welcome = createWelcomeMessage(lang);
     setMessages([welcome]);
     try {
       localStorage.setItem(storageKey, JSON.stringify([welcome]));
@@ -672,7 +1329,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
   return (
     <div className="flex min-h-0 flex-1 flex-col ondes-canvas-bg">
       {/* Header */}
-      <div className="flex min-h-[64px] shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-4 sm:px-6 py-2.5">
+      <div className="flex min-h-[64px] shrink-0 flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-4 sm:px-6 py-2.5">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-teal-700 text-white shadow-sm shadow-teal-900/15">
             <Bot className="h-5 w-5" />
@@ -680,7 +1337,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <h1 className="truncate font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                Sarcey Assistant
+                {ui.assistantName}
               </h1>
               <Sparkles className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
             </div>
@@ -688,19 +1345,44 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
               {isOnline ? (
                 <>
                   <Wifi className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
-                  <span>IA en direct · À jour</span>
+                  <span>{ui.onlineStatus}</span>
                 </>
               ) : (
                 <>
                   <WifiOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                  <span>Guide local hors ligne</span>
+                  <span>{ui.offlineStatus}</span>
                 </>
               )}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div
+            role="group"
+            aria-label={ui.languageAria}
+            className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5"
+          >
+            {APP_LANGUAGES.map((opt) => {
+              const active = lang === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setLang(opt.id)}
+                  title={opt.nativeLabel}
+                  aria-pressed={active}
+                  className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.shortLabel}
+                </button>
+              );
+            })}
+          </div>
           {onOpenPremium && (
             <button
               type="button"
@@ -708,7 +1390,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
               className="hidden sm:inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-sky-200/80 dark:border-sky-800/80 bg-sky-50/60 dark:bg-sky-950/35 px-2.5 py-1.5 text-xs font-medium text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 whitespace-nowrap"
             >
               <Crown className="h-3.5 w-3.5" />
-              <span>{isPremiumCertified ? 'Certifié' : 'Premium'}</span>
+              <span>{isPremiumCertified ? ui.certified : ui.premium}</span>
             </button>
           )}
           {onOpenScanner && (
@@ -718,26 +1400,26 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
               className="hidden sm:inline-flex lg:hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               <QrCode className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
-              <span>Scanner QR</span>
+              <span>{ui.scanQr}</span>
             </button>
           )}
           <button
             type="button"
             onClick={handleReset}
-            aria-label="Nouvelle conversation"
-            title="Réinitialiser la conversation"
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 lg:border-transparent bg-white dark:bg-slate-900 lg:bg-transparent dark:lg:bg-transparent px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 lg:hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            aria-label={ui.newChatAria}
+            title={ui.resetTitle}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 lg:border-transparent bg-white dark:bg-slate-900 lg:bg-transparent dark:lg:bg-transparent px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 lg:hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Réinitialiser</span>
+            <span className="hidden sm:inline">{ui.reset}</span>
           </button>
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              aria-label="Fermer Sarcey Assistant"
-              title="Fermer"
-              className="inline-flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+              aria-label={ui.closeAria}
+              title={ui.closeTitle}
+              className="inline-flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
             >
               <X className="h-4 w-4" />
             </button>
@@ -751,7 +1433,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
           {messages.map((m) => {
             const isUser = m.role === 'user';
             const isCurrentlyStreaming = streamingId === m.id;
-            const timeStr = new Intl.DateTimeFormat('fr-FR', {
+            const timeStr = new Intl.DateTimeFormat(locale, {
               hour: '2-digit',
               minute: '2-digit',
             }).format(new Date(m.createdAt));
@@ -792,8 +1474,8 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
                           )}
                           <span>
                             {m.source === 'local'
-                              ? 'Guide hors ligne'
-                              : 'Sarcey Assistant'}
+                              ? ui.localGuideSource
+                              : ui.assistantName}
                           </span>
                         </span>
                         {!isCurrentlyStreaming && m.text && (
@@ -801,17 +1483,17 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
                             type="button"
                             onClick={() => void handleCopy(m.id, m.text)}
                             className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-colors"
-                            aria-label="Copier la réponse"
+                            aria-label={ui.copyAria}
                           >
                             {copiedId === m.id ? (
                               <>
                                 <Check className="h-3 w-3 text-teal-600" />
-                                <span className="text-teal-600">Copié</span>
+                                <span className="text-teal-600">{ui.copied}</span>
                               </>
                             ) : (
                               <>
                                 <Copy className="h-3 w-3" />
-                                <span>Copier</span>
+                                <span>{ui.copy}</span>
                               </>
                             )}
                           </button>
@@ -830,7 +1512,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
           {loading && !messages.some((m) => m.id === streamingId) && (
             <div className="flex items-start">
               <div className="rounded-2xl rounded-bl-sm border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 text-xs text-slate-500 dark:text-slate-400 shadow-xs">
-                Sarcey Assistant rédige sa réponse…
+                {ui.thinking}
               </div>
             </div>
           )}
@@ -854,7 +1536,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
                     }}
                     className="underline font-semibold hover:opacity-80 disabled:opacity-40"
                   >
-                    Réessayer
+                    {ui.retry}
                   </button>
                   <button
                     type="button"
@@ -867,7 +1549,8 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
                           lastUser.text,
                           profile,
                           pendingCount,
-                          isPremiumCertified
+                          isPremiumCertified,
+                          lang
                         );
                         setMessages((prev) => [
                           ...prev,
@@ -884,7 +1567,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
                     }}
                     className="underline font-medium hover:opacity-80"
                   >
-                    Consulter plutôt le guide local hors ligne
+                    {ui.fallbackToOffline}
                   </button>
                 </div>
               </div>
@@ -903,7 +1586,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
       >
         <div className="mx-auto max-w-3xl space-y-2.5">
           <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-            {QUICK_PROMPTS.map((q) => (
+            {quickPrompts.map((q) => (
               <button
                 key={q}
                 type="button"
@@ -927,7 +1610,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Posez une question à Sarcey Assistant…"
+              placeholder={ui.inputPlaceholder}
               className="min-h-[44px] flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
             />
             <button
@@ -936,7 +1619,7 @@ export const SarceyAssistantView: React.FC<SarceyAssistantViewProps> = ({
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
             >
               <Send className="h-4 w-4" />
-              <span>Demander</span>
+              <span>{ui.ask}</span>
             </button>
           </form>
         </div>

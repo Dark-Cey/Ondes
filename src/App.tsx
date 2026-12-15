@@ -458,7 +458,7 @@ function makeUniqueContactName(
 }
 
 export default function App() {
-  const { locale, t } = useI18n();
+  const { lang, locale, t } = useI18n();
   const {
     isOnline,
     simulatedOffline,
@@ -9316,8 +9316,22 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowSarceyOverlay(true)}
-              aria-label="Ouvrir Sarcey Assistant"
-              title="Sarcey Assistant"
+              aria-label={
+                lang === 'en'
+                  ? 'Open Sarcey Assistant'
+                  : lang === 'de'
+                  ? 'Sarcey-Assistent öffnen'
+                  : lang === 'zh'
+                  ? '打开 Sarcey 助手'
+                  : 'Ouvrir Sarcey Assistant'
+              }
+              title={
+                lang === 'de'
+                  ? 'Sarcey-Assistent'
+                  : lang === 'zh'
+                  ? 'Sarcey 助手'
+                  : 'Sarcey Assistant'
+              }
               className="absolute bottom-20 right-4 lg:bottom-4 lg:right-4 z-20 inline-flex min-h-[48px] items-center gap-2 rounded-2xl bg-teal-700 hover:bg-teal-800 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-teal-950/25 border border-teal-600/40 transition-all active:scale-95 whitespace-nowrap"
             >
               <Bot className="h-5 w-5 shrink-0" />
@@ -10906,7 +10920,15 @@ export default function App() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Conversation Sarcey Assistant"
+          aria-label={
+            lang === 'en'
+              ? 'Sarcey Assistant conversation'
+              : lang === 'de'
+              ? 'Sarcey-Assistent-Gespräch'
+              : lang === 'zh'
+              ? 'Sarcey 助手对话'
+              : 'Conversation Sarcey Assistant'
+          }
           onClick={() => setShowSarceyOverlay(false)}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs sm:p-4 lg:p-6"
         >

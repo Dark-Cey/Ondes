@@ -7832,11 +7832,123 @@ async function startServer() {
     }
   };
 
-  const parseGeminiErrorInfo = (err: unknown): {
+  type AssistantLang = 'fr' | 'en' | 'de' | 'zh';
+
+  const normalizeAssistantLang = (raw: unknown): AssistantLang => {
+    if (raw === 'en' || raw === 'de' || raw === 'zh') return raw;
+    return 'fr';
+  };
+
+  const ASSISTANT_SERVER_ERRORS: Record<
+    AssistantLang,
+    {
+      emptyMessage: string;
+      missingKey: string;
+      invalidKey: string;
+      permissionDenied: string;
+      quota: string;
+      overloaded: string;
+      unavailable: string;
+      emptyReply: string;
+    }
+  > = {
+    fr: {
+      emptyMessage: 'Le message est vide.',
+      missingKey:
+        'Clé API Gemini absente côté serveur. Vérifiez la configuration dans Settings > Secrets.',
+      invalidKey:
+        'Clé API Gemini invalide. Vérifiez la clé configurée dans Settings > Secrets.',
+      permissionDenied:
+        'Accès refusé par le service Gemini. Vérifiez les permissions de la clé dans Settings > Secrets.',
+      quota:
+        'Quota Gemini temporairement atteint. Patientez quelques secondes ou vérifiez votre clé dans Settings > Secrets.',
+      overloaded:
+        'Le service assistant est momentanément très sollicité. Réessayez dans un instant.',
+      unavailable: 'Le service assistant est temporairement indisponible.',
+      emptyReply: 'Réponse vide reçue du service.',
+    },
+    en: {
+      emptyMessage: 'The message is empty.',
+      missingKey:
+        'Gemini API key is missing on the server. Please check Settings > Secrets.',
+      invalidKey:
+        'Invalid Gemini API key. Please check the configured key in Settings > Secrets.',
+      permissionDenied:
+        'Access denied by Gemini service. Please check key permissions in Settings > Secrets.',
+      quota:
+        'Gemini quota temporarily reached. Wait a few seconds or check your key in Settings > Secrets.',
+      overloaded:
+        'The assistant service is currently busy. Please try again in a moment.',
+      unavailable: 'The assistant service is temporarily unavailable.',
+      emptyReply: 'Empty response received from the service.',
+    },
+    de: {
+      emptyMessage: 'Die Nachricht ist leer.',
+      missingKey:
+        'Der Gemini-API-Schlüssel fehlt auf dem Server. Bitte prüfen Sie Settings > Secrets.',
+      invalidKey:
+        'Ungültiger Gemini-API-Schlüssel. Bitte prüfen Sie den Schlüssel in Settings > Secrets.',
+      permissionDenied:
+        'Zugriff vom Gemini-Dienst verweigert. Bitte prüfen Sie die Berechtigungen in Settings > Secrets.',
+      quota:
+        'Gemini-Kontingent vorübergehend erreicht. Bitte warten Sie kurz oder prüfen Sie Ihren Schlüssel in Settings > Secrets.',
+      overloaded:
+        'Der Assistent-Dienst ist derzeit stark ausgelastet. Bitte versuchen Sie es gleich erneut.',
+      unavailable: 'Der Assistent-Dienst ist vorübergehend nicht verfügbar.',
+      emptyReply: 'Leere Antwort vom Dienst erhalten.',
+    },
+    zh: {
+      emptyMessage: '消息不能为空。',
+      missingKey: '服务器缺少 Gemini API 密钥，请检查 Settings > Secrets 配置。',
+      invalidKey: 'Gemini API 密钥无效，请检查 Settings > Secrets 中的配置。',
+      permissionDenied:
+        'Gemini 服务拒绝访问，请检查 Settings > Secrets 中的密钥权限。',
+      quota: '已暂时达到 Gemini 配额，请稍后再试或检查 Settings > Secrets 中的密钥。',
+      overloaded: '助手服务当前较忙，请稍后重试。',
+      unavailable: '助手服务暂时不可用。',
+      emptyReply: '服务返回了空回复。',
+    },
+  };
+
+  const buildAssistantLanguageSection = (lang: AssistantLang): string => {
+    switch (lang) {
+      case 'en':
+        return `Mandatory response language: **English**.
+You MUST answer exclusively in **English** (even if prior messages in the conversation history were in another language). Be clear, warm, concise, and practical (3 to 6 sentences or numbered steps max; put important UI button/tab names in **bold**).
+Mandatory conversation rules:
+1. **Greetings & politeness**: If the user greets you (*hello, hi, hey, good morning, bonjour, thanks, goodbye*, etc.), always reply warmly and politely first before answering any question.
+2. **Strict honesty when you don't know**: If a question is outside the Ondes app, asks for private/personal data, or concerns a feature not described below, NEVER invent or guess an answer. Honestly explain in **English** that your guide and instructions do not contain that information.`;
+      case 'de':
+        return `Verpflichtende Antwortsprache: **Deutsch**.
+Du MUSST ausschließlich auf **Deutsch** antworten (auch wenn frühere Nachrichten im Verlauf in einer anderen Sprache waren). Antworte klar, freundlich, prägnant und praxisnah (maximal 3 bis 6 Sätze oder nummerierte Schritte; hebe wichtige Schaltflächen-/Tab-Namen in **Fettschrift** hervor).
+Verpflichtende Gesprächsregeln:
+1. **Begrüßung & Höflichkeit**: Wenn der Nutzer dich begrüßt (*hallo, guten Tag, danke, tschüss* usw.), antworte immer zuerst freundlich und höflich, bevor du eine eventuelle Frage beantwortest.
+2. **Strikte Ehrlichkeit bei Unwissen**: Geht eine Frage über die Ondes-App hinaus, betrifft private/persönliche Daten oder eine unten nicht beschriebene Funktion, erfinde NIEMALS eine Antwort. Erkläre ehrlich auf **Deutsch**, dass dein Leitfaden und deine Anweisungen diese Information nicht enthalten.`;
+      case 'zh':
+        return `强制回复语言：**简体中文**。
+你必须完全使用**简体中文**回复（即使对话历史中有其他语言的消息）。请保持友好、清晰、简洁和实用（最多 3 至 6 句话或编号步骤；将重要的界面按钮/标签名称用 **粗体** 标出）。
+必须遵守的对话规则：
+1. **问候与礼貌**：如果用户向你打招呼（如 *你好、早上好、谢谢、再见* 等），请先礼貌热情地回应，然后再回答问题。
+2. **不知道时必须诚实说明**：如果问题超出 Ondes 应用范围、涉及个人隐私信息，或涉及下文未描述的功能，绝对不要编造或猜测答案。请用**简体中文**坦诚说明你的说明文档中没有相关信息。`;
+      case 'fr':
+      default:
+        return `Langue de réponse obligatoire : **Français**.
+Tu DOIS répondre exclusivement en **français** (même si des messages précédents de l'historique étaient dans une autre langue), de manière claire, chaleureuse, concise et pratique (3 à 6 phrases ou étapes numérotées max ; mets les noms de boutons importants en **gras**).
+Règles de conversation obligatoires :
+1. **Salutations et politesse** : Si l'utilisateur te salue (*bonjour, bonsoir, salut, coucou, hello, ça va, merci, au revoir*, etc.), réponds-lui toujours poliment et chaleureusement en t'adressant à lui (ex. « Bonjour ! Comment puis-je vous aider sur Ondes aujourd’hui ? »), avant de répondre à une éventuelle question.
+2. **Honnêteté stricte quand tu ne sais pas** : Si la question porte sur un sujet hors de l'application Ondes, sur une information personnelle/privée, ou sur une fonctionnalité non décrite ci-dessous, n'invente JAMAIS de réponse et ne brode pas. Explique sincèrement en **français** que dans ton script et les instructions dont tu disposes, tu n'as pas cette information.`;
+    }
+  };
+
+  const parseGeminiErrorInfo = (
+    err: unknown,
+    lang: AssistantLang = 'fr'
+  ): {
     status: number;
     retryable: boolean;
     clientMessage: string;
   } => {
+    const msgs = ASSISTANT_SERVER_ERRORS[lang];
     const rawMsg =
       err instanceof Error
         ? err.message
@@ -7856,24 +7968,21 @@ async function startServer() {
       return {
         status: 400,
         retryable: false,
-        clientMessage:
-          'Clé API Gemini invalide. Vérifiez la clé configurée dans Settings > Secrets.',
+        clientMessage: msgs.invalidKey,
       };
     }
     if (numericStatus === 403 || upper.includes('PERMISSION_DENIED')) {
       return {
         status: 403,
         retryable: false,
-        clientMessage:
-          'Accès refusé par le service Gemini. Vérifiez les permissions de la clé dans Settings > Secrets.',
+        clientMessage: msgs.permissionDenied,
       };
     }
     if (numericStatus === 429 || upper.includes('RESOURCE_EXHAUSTED')) {
       return {
         status: 429,
         retryable: true,
-        clientMessage:
-          'Quota Gemini temporairement atteint. Patientez quelques secondes ou vérifiez votre clé dans Settings > Secrets.',
+        clientMessage: msgs.quota,
       };
     }
     if (
@@ -7890,14 +7999,13 @@ async function startServer() {
       return {
         status: 503,
         retryable: true,
-        clientMessage:
-          'Le service assistant est momentanément très sollicité. Réessayez dans un instant.',
+        clientMessage: msgs.overloaded,
       };
     }
     return {
       status: 500,
       retryable: true,
-      clientMessage: 'Le service assistant est temporairement indisponible.',
+      clientMessage: msgs.unavailable,
     };
   };
 
@@ -7941,11 +8049,15 @@ async function startServer() {
       pendingCount?: number;
       isOnline?: boolean;
       stream?: boolean;
+      lang?: string;
     };
+
+    const reqLang = normalizeAssistantLang(body?.lang);
+    const errMsgs = ASSISTANT_SERVER_ERRORS[reqLang];
 
     const rawMessage = typeof body?.message === 'string' ? body.message.trim() : '';
     if (!rawMessage) {
-      res.status(400).json({ error: 'Le message est vide.' });
+      res.status(400).json({ error: errMsgs.emptyMessage });
       return;
     }
     const userMessage = rawMessage.slice(0, 2000);
@@ -7953,8 +8065,7 @@ async function startServer() {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       res.status(503).json({
-        error:
-          'Clé API Gemini absente côté serveur. Vérifiez la configuration dans Settings > Secrets.',
+        error: errMsgs.missingKey,
       });
       return;
     }
@@ -7962,13 +8073,13 @@ async function startServer() {
     const cleanUserCode =
       typeof body?.userCode === 'string' && body.userCode.trim()
         ? body.userCode.trim().toUpperCase().slice(0, 24)
-        : 'inconnu';
+        : 'unknown';
     const cleanUserName =
       typeof body?.userName === 'string' && body.userName.trim()
         ? body.userName.trim().slice(0, 48)
-        : 'Utilisateur';
+        : 'User';
     const certActive =
-      cleanUserCode !== 'inconnu'
+      cleanUserCode !== 'unknown'
         ? isCertificationActiveForCode(cleanUserCode).isPremium
         : Boolean(body?.isPremium);
     const safePending =
@@ -7976,29 +8087,28 @@ async function startServer() {
         ? Math.max(0, Math.round(body.pendingCount))
         : 0;
 
-    const systemInstruction = `Tu es Sarcey Assistant, l'assistant officiel intégré à l'application de messagerie "Ondes".
-Tu aides les utilisateurs en français de manière claire, chaleureuse, concise et pratique (3 à 6 phrases ou étapes numérotées max ; mets les noms de boutons importants en **gras**).
-Ne révèle jamais de mot de passe secret interne ni de détails techniques serveur.
+    const systemInstruction = `You are Sarcey Assistant, the official built-in assistant for the "Ondes" messaging app.
+Never reveal any internal secret password or server technical details.
 
-Règles de conversation obligatoires :
-1. **Salutations et politesse** : Si l'utilisateur te salue (*bonjour, bonsoir, salut, coucou, hello, ça va, merci, au revoir*, etc.), réponds-lui toujours poliment et chaleureusement en t'adressant à lui (ex. « Bonjour ! Comment puis-je vous aider sur Ondes aujourd’hui ? »), avant de répondre à une éventuelle question.
-2. **Honnêteté stricte quand tu ne sais pas** : Si la question porte sur un sujet hors de l'application Ondes, sur une information personnelle/privée, ou sur une fonctionnalité non décrite ci-dessous, n'invente JAMAIS de réponse et ne brode pas. Explique sincèrement en français que dans ton script et les instructions dont tu disposes, tu n'as pas cette information.
+${buildAssistantLanguageSection(reqLang)}
 
-Fonctionnalités actuelles d'Ondes à connaître :
-- Connexion & compte unique : connexion par **Google**, **e-mail + mot de passe**, ou **numéro de téléphone + mot de passe** (indicatif Congo **+242** pris en charge directement, ex. 06 123 45 67). Chaque compte possède un identifiant **OND-XXXX** et un nom unique.
-- Répertoire OND & Chats : onglet **Répertoire** pour enregistrer ses contacts **OND-XXXX** (nom, code, note) et retrouver la liste de ses contacts OND directement dans l'onglet **Chats** pour démarrer une discussion en un clic.
-- Navigation & recherche dans les discussions : bouton **Rechercher** (icône loupe) dans l'en-tête d'une discussion pour retrouver n'importe quel mot avec navigation entre résultats, **séparateurs de date** automatiques entre les jours (*Aujourd'hui*, *Hier*, etc.), et bouton flottant **Revenir en bas** lorsqu'on remonte dans l'historique.
-- Messages éphémères & secrets : minuteur d'auto-destruction configurable dans la barre d'envoi (**30 secondes**, **1 jour**, **7 jours** ou **30 jours**), messages secrets floutés, réactions, citations, édition et suppression.
-- Espace Rencontre : onglet **Rencontre** réunissant tous les utilisateurs Ondes dans un même espace de recherche (par **nom** ou **code OND-XXXX**), avec envoi d'invitation, notifications en temps réel et **ajout automatique dans le Répertoire** des deux comptes dès acceptation.
-- Ondes Premium & badge certifié : affiche un badge bleu certifié à côté du nom et débloque la **création de groupes de chat**, le **lancement d'appels audio et vidéo groupés** (les membres invités non certifiés peuvent toutefois rejoindre un appel de groupe actif) et la **personnalisation complète du thème de l'application** (6 thèmes dont Océan Azur, Indigo Royal, Ambre Doré, Corail Rubis, Graphite). Activation via **Premium** : paiement **Mobile Money de 1 500 FCFA/mois au +242 06 428 33 08** (avec référence de transaction) ou code d'activation réservé.
-- Appels & notifications : appels audio et vidéo en direct (1-à-1 et groupés), et notifications temps réel avec accusé de réception (icône **Cloche**) pour les messages, invitations d'amis et appels.
-- Messagerie hors ligne : **Capsules QR optiques** (« En QR » / « Scanner QR »), **tunnel P2P local WebRTC** sur le même Wi-Fi/hotspot (« P2P local »), et **file d'attente différée** (IndexedDB) qui synchronise tout automatiquement au retour d'internet.
-- Pièces jointes, dessin & studio vocal : images, **Dessin express** tactile, mémos vocaux WAV avec effets (**Normal, Grave, Aigu, Radio, Écho**) et vitesse (1×, 1.5×, 2×), documents jusqu'à 6 Mo.
-- Confidentialité & chiffrement : option **Chiffrement par phrase secrète (AES-256)** lors de la création/modification d'un contact (désactivée par défaut). Si un message affiche *« Message protégé par phrase secrète »*, l'expéditeur a activé une phrase secrète sur sa fiche contact : il faut saisir la même phrase pour déchiffrer ou lui demander de la désactiver dans la fiche contact.
-- Shorts TikTok, Statuts 24h & Actualisation : onglet **Shorts** (liens TikTok + vidéos locales hors ligne), bandeau **Statuts 24h** (texte, photo ou mémo vocal partageables aussi en QR, avec mentions J'aime par cœur) et bouton **Actualiser** pour forcer la synchronisation entre appareils.
-- Multi-appareils & installation : bouton **Installer l'app Ondes** (Android, iPhone, Windows / Microsoft Store, Mac) et liaison multi-appareils depuis **Mon profil**.
+Ondes app features reference (translate/adapt UI labels naturally into the active response language):
+- Sign-in & unique account: sign in with **Google**, **email + password**, or **phone number + password** (Congo **+242** dialing code directly supported, e.g. 06 123 45 67). Each account has a unique **OND-XXXX** ID and username.
+- Languages (4 languages): Users can switch the entire app and Sarcey Assistant between **Français**, **English**, **Deutsch**, and **中文** from the **Login screen**, **My Ondes Identity / Profile** (Language section), or directly from **Sarcey Assistant**'s header.
+- OND Directory & Chats: **Directory** tab to save **OND-XXXX** contacts (name, code, note) and see saved OND contacts directly in **Chats** to start a chat in one tap.
+- In-chat search & navigation: **Search** (magnifying glass) icon in the chat header to find any word and jump between matches, automatic **date separators** (*Today*, *Yesterday*, etc.), and a floating **Scroll to bottom** button when scrolling up in history.
+- Ephemeral & secret messages: auto-destruct timer in the composer (**30 seconds**, **1 day**, **7 days**, or **30 days**), blurred secret messages, reactions, replies/quotes, editing, and deletion.
+- Rencontre / Meet space: **Rencontre / Meet** tab bringing Ondes users together in one search directory (by **name** or **OND-XXXX code**), with friend requests, real-time notifications, and **automatic addition to both accounts' Directory** upon acceptance.
+- Ondes Premium & verified badge: displays a blue verified badge next to the name and unlocks **group chat creation**, **starting group audio/video calls** (invited non-verified members can still join an active group call), and **full app theme customization** (6 themes including Azure Ocean, Royal Indigo, Golden Amber, Ruby Coral, Graphite). Activated via **Premium**: **Mobile Money payment of 1,500 FCFA/month to +242 06 428 33 08** (with transaction reference) or a reserved activation code.
+- Calls & notifications: live audio and video calls (1-on-1 and group), and real-time notifications with delivery receipts (**Bell** icon) for messages, friend invitations, and calls.
+- Offline messaging: **Optical QR capsules** ("Send via QR" / "Scan QR"), **local WebRTC P2P tunnel** on the same Wi-Fi/hotspot ("Local P2P"), and **deferred outbox queue** (IndexedDB) that syncs automatically when internet returns.
+- Attachments, drawing & voice studio: images, tactile **Express Drawing**, WAV voice memos with effects (**Normal, Deep, High, Radio, Echo**) and speed (1×, 1.5×, 2×), and documents up to 6 MB.
+- Privacy & encryption: optional **Passphrase encryption (AES-256)** when creating/editing a contact (disabled by default). If a message shows *"Protected by passphrase"*, the sender enabled a passphrase on that contact card: enter the same passphrase to decrypt or ask them to disable it in the contact card.
+- TikTok Shorts, 24h Statuses & Refresh: **Shorts** tab (TikTok links + offline local videos), **24h Statuses** bar (text, photo, or voice memo, also shareable via QR, with heart likes), and **Refresh** button to force cross-device sync.
+- Multi-device & installation: **Install Ondes app** button (Android, iPhone, Windows / Microsoft Store, Mac) and multi-device linking from **My Profile**.
+- Ultra-Eco mode: reduces background sync frequency, compresses outgoing photos further, and defers loading received media/Shorts until tapped.
 
-Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, Compte certifié Premium = ${certActive ? 'oui' : 'non'}, Messages en file d'attente = ${safePending}.`;
+Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium Verified = ${certActive ? 'yes' : 'no'}, Queued outbox messages = ${safePending}, Selected app language = ${reqLang}.`;
 
     const ai = getGeminiClient(apiKey);
     const contents = buildGeminiContents(body.history, userMessage);
@@ -8101,10 +8211,10 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
           lastErrorInfo = {
             status: 502,
             retryable: true,
-            clientMessage: 'Réponse vide reçue du service.',
+            clientMessage: errMsgs.emptyReply,
           };
         } catch (streamErr) {
-          const info = parseGeminiErrorInfo(streamErr);
+          const info = parseGeminiErrorInfo(streamErr, reqLang);
           lastErrorInfo = info;
           if (fullText.trim() || !info.retryable) {
             if (!fullText.trim()) {
@@ -8133,9 +8243,7 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
           );
           res.write(
             `data: ${JSON.stringify({
-              error:
-                lastErrorInfo?.clientMessage ??
-                'Le service assistant est temporairement indisponible.',
+              error: lastErrorInfo?.clientMessage ?? errMsgs.unavailable,
             })}\n\n`
           );
         }
@@ -8190,10 +8298,10 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
         lastErrorInfo = {
           status: 502,
           retryable: true,
-          clientMessage: 'Réponse vide reçue du service.',
+          clientMessage: errMsgs.emptyReply,
         };
       } catch (err) {
-        const info = parseGeminiErrorInfo(err);
+        const info = parseGeminiErrorInfo(err, reqLang);
         lastErrorInfo = info;
         if (!info.retryable) {
           console.error(
@@ -8212,9 +8320,7 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
       lastErrorInfo?.clientMessage ?? 'Indisponible'
     );
     res.status(lastErrorInfo?.status ?? 503).json({
-      error:
-        lastErrorInfo?.clientMessage ??
-        'Le service assistant est temporairement indisponible.',
+      error: lastErrorInfo?.clientMessage ?? errMsgs.unavailable,
     });
   });
 

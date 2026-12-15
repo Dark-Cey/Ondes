@@ -245,8 +245,32 @@ interface ServerCallSignal {
   groupCode?: string;
   groupName?: string;
   participantCodes?: string[];
+  reason?: 'no_answer' | 'rejected' | 'hangup' | 'cancelled';
+  durationSec?: number;
   createdAt: number;
   serverReceivedAt: number;
+}
+
+type ServerCallLogOutcome =
+  | 'missed'
+  | 'received'
+  | 'outgoing_answered'
+  | 'no_answer'
+  | 'rejected';
+
+interface ServerCallLogItem {
+  id: string;
+  peerCode: string;
+  peerName: string;
+  peerPremium?: boolean;
+  mediaKind: 'audio' | 'video';
+  direction: 'incoming' | 'outgoing';
+  outcome: ServerCallLogOutcome;
+  startedAt: number;
+  connectedAt?: number;
+  endedAt: number;
+  durationSec?: number;
+  seen: boolean;
 }
 
 interface ServerShortItem {
@@ -362,6 +386,10 @@ const codeByNormalizedName = new Map<string, string>();
 const shortsStore: ServerShortItem[] = [];
 const ackStore = new Map<string, ServerAckEvent[]>();
 const callSignalStore = new Map<string, ServerCallSignal[]>();
+const callHistoryByCode = new Map<string, ServerCallLogItem[]>();
+const pendingCallRingTimers = new Map<string, NodeJS.Timeout>();
+const processedCallSignalIds = new Set<string>();
+const missedPushSentCallIds = new Set<string>();
 const groupsStore = new Map<string, ServerGroupRecord>();
 const groupCallsStore = new Map<string, ServerGroupCallRoom>();
 const friendInvitationsStore = new Map<string, ServerFriendInvitation>();
@@ -1859,6 +1887,7 @@ function loadStateFromDisk() {
       urgentNotice?: ServerUrgentNotice | null;
       friendInvitations?: ServerFriendInvitation[];
       hydratedDirectory?: HydratedDirectoryEntry[];
+      callHistory?: Array<[string, ServerCallLogItem[]]>;
     };
     if (Array.isArray(parsed.relay)) {
       for (const [k, v] of parsed.relay) {
@@ -1951,6 +1980,16 @@ function loadStateFromDisk() {
         }
       }
     }
+    if (Array.isArray(parsed.callHistory)) {
+      for (const [ownerCode, entries] of parsed.callHistory) {
+        if (typeof ownerCode === 'string' && Array.isArray(entries)) {
+          callHistoryByCode.set(
+            ownerCode.trim().toUpperCase(),
+            entries.slice(-150)
+          );
+        }
+      }
+    }
     pruneExpiredData();
   } catch {
     // Ignore corrupt cache on startup
@@ -1978,6 +2017,7 @@ function buildStateSnapshot() {
         : null,
     friendInvitations: Array.from(friendInvitationsStore.values()).slice(-1500),
     hydratedDirectory: Array.from(hydratedDirectoryByCode.values()).slice(-1000),
+    callHistory: Array.from(callHistoryByCode.entries()).slice(-1000),
   });
 }
 
@@ -5455,6 +5495,282 @@ async function startServer() {
     res.json({ acks, serverTime });
   });
 
+  const upsertCallLogForOwner = (
+    ownerCode: string,
+    callId: string,
+    build: (existing: ServerCallLogItem | undefined) => ServerCallLogItem
+  ) => {
+    const cleanOwner = ownerCode.trim().toUpperCase();
+    if (!/^OND-[A-Z0-9-]+$/.test(cleanOwner)) return;
+    const list = callHistoryByCode.get(cleanOwner) ?? [];
+    const idx = list.findIndex((item) => item.id === callId);
+    const nextItem = build(idx >= 0 ? list[idx] : undefined);
+    if (idx >= 0) {
+      list[idx] = nextItem;
+    } else {
+      list.push(nextItem);
+    }
+    callHistoryByCode.set(cleanOwner, list.slice(-150));
+  };
+
+  const pushCallHistoryToUser = (ownerCode: string) => {
+    const cleanOwner = ownerCode.trim().toUpperCase();
+    const list = [...(callHistoryByCode.get(cleanOwner) ?? [])].sort(
+      (a, b) => b.startedAt - a.startedAt
+    );
+    pushToUserSockets(cleanOwner, { type: 'call:history', calls: list });
+  };
+
+  const markBoundedSet = (set: Set<string>, value: string, maxSize = 2000) => {
+    set.add(value);
+    if (set.size > maxSize) {
+      const oldest = set.values().next().value;
+      if (oldest) set.delete(oldest);
+    }
+  };
+
+  const recordServerCallSignal = (sig: ServerCallSignal) => {
+    if (sig.groupCode || !/^OND-[A-Z0-9-]+$/.test(sig.toCode)) return;
+    if (processedCallSignalIds.has(sig.id)) return;
+    markBoundedSet(processedCallSignalIds, sig.id, 2000);
+    const now = sig.serverReceivedAt || Date.now();
+    const fromCode = sig.fromCode.trim().toUpperCase();
+    const toCode = sig.toCode.trim().toUpperCase();
+    const fromAcc = accountByCode.get(fromCode);
+    const toAcc = accountByCode.get(toCode);
+    const fromName = fromAcc?.name || sig.fromName || fromCode;
+    const toName = toAcc?.name || toCode;
+    const fromPremium = isCertificationActiveForCode(fromCode).isPremium;
+    const toPremium = isCertificationActiveForCode(toCode).isPremium;
+
+    if (sig.kind === 'invite') {
+      upsertCallLogForOwner(fromCode, sig.callId, (ex) => ({
+        id: sig.callId,
+        peerCode: toCode,
+        peerName: ex?.peerName || toName,
+        peerPremium: toPremium,
+        mediaKind: sig.mediaKind,
+        direction: 'outgoing',
+        outcome: ex?.connectedAt ? 'outgoing_answered' : ex?.outcome ?? 'no_answer',
+        startedAt: ex?.startedAt ?? now,
+        connectedAt: ex?.connectedAt,
+        endedAt: now,
+        durationSec: ex?.durationSec,
+        seen: true,
+      }));
+      upsertCallLogForOwner(toCode, sig.callId, (ex) => ({
+        id: sig.callId,
+        peerCode: fromCode,
+        peerName: fromName,
+        peerPremium: fromPremium,
+        mediaKind: sig.mediaKind,
+        direction: 'incoming',
+        outcome: ex?.connectedAt ? 'received' : ex?.outcome ?? 'missed',
+        startedAt: ex?.startedAt ?? now,
+        connectedAt: ex?.connectedAt,
+        endedAt: now,
+        durationSec: ex?.durationSec,
+        seen: ex?.seen ?? false,
+      }));
+
+      const oldTimer = pendingCallRingTimers.get(sig.callId);
+      if (oldTimer) clearTimeout(oldTimer);
+      const timer = setTimeout(() => {
+        pendingCallRingTimers.delete(sig.callId);
+        const calleeList = callHistoryByCode.get(toCode) ?? [];
+        const calleeEntry = calleeList.find((item) => item.id === sig.callId);
+        if (calleeEntry && !calleeEntry.connectedAt && calleeEntry.outcome === 'missed') {
+          calleeEntry.endedAt = Date.now();
+          if (!missedPushSentCallIds.has(sig.callId)) {
+            markBoundedSet(missedPushSentCallIds, sig.callId, 1000);
+            void sendWebPushToCode(toCode, {
+              title: fromName,
+              body:
+                sig.mediaKind === 'video'
+                  ? 'Appel vidéo manqué (sans réponse)'
+                  : 'Appel vocal manqué (sans réponse)',
+              tag: `missed-call-${sig.callId}`,
+              url: `/?tab=calls`,
+              type: 'message',
+            });
+          }
+          schedulePersist();
+          pushCallHistoryToUser(fromCode);
+          pushCallHistoryToUser(toCode);
+        }
+      }, 61_000);
+      pendingCallRingTimers.set(sig.callId, timer);
+
+      schedulePersist();
+      pushCallHistoryToUser(fromCode);
+      pushCallHistoryToUser(toCode);
+      return;
+    }
+
+    if (sig.kind === 'accept') {
+      const ringTimer = pendingCallRingTimers.get(sig.callId);
+      if (ringTimer) {
+        clearTimeout(ringTimer);
+        pendingCallRingTimers.delete(sig.callId);
+      }
+      // fromCode is callee accepting; toCode is original caller
+      upsertCallLogForOwner(fromCode, sig.callId, (ex) => ({
+        id: sig.callId,
+        peerCode: toCode,
+        peerName: ex?.peerName || toName,
+        peerPremium: toPremium,
+        mediaKind: sig.mediaKind,
+        direction: 'incoming',
+        outcome: 'received',
+        startedAt: ex?.startedAt ?? now,
+        connectedAt: ex?.connectedAt ?? now,
+        endedAt: now,
+        durationSec: ex?.durationSec,
+        seen: true,
+      }));
+      upsertCallLogForOwner(toCode, sig.callId, (ex) => ({
+        id: sig.callId,
+        peerCode: fromCode,
+        peerName: ex?.peerName || fromName,
+        peerPremium: fromPremium,
+        mediaKind: sig.mediaKind,
+        direction: 'outgoing',
+        outcome: 'outgoing_answered',
+        startedAt: ex?.startedAt ?? now,
+        connectedAt: ex?.connectedAt ?? now,
+        endedAt: now,
+        durationSec: ex?.durationSec,
+        seen: true,
+      }));
+      schedulePersist();
+      pushCallHistoryToUser(fromCode);
+      pushCallHistoryToUser(toCode);
+      return;
+    }
+
+    if (sig.kind === 'reject') {
+      const ringTimer = pendingCallRingTimers.get(sig.callId);
+      if (ringTimer) {
+        clearTimeout(ringTimer);
+        pendingCallRingTimers.delete(sig.callId);
+      }
+      upsertCallLogForOwner(fromCode, sig.callId, (ex) => ({
+        id: sig.callId,
+        peerCode: toCode,
+        peerName: ex?.peerName || toName,
+        peerPremium: toPremium,
+        mediaKind: sig.mediaKind,
+        direction: ex?.direction ?? 'incoming',
+        outcome: 'rejected',
+        startedAt: ex?.startedAt ?? now,
+        endedAt: now,
+        seen: true,
+      }));
+      upsertCallLogForOwner(toCode, sig.callId, (ex) => ({
+        id: sig.callId,
+        peerCode: fromCode,
+        peerName: ex?.peerName || fromName,
+        peerPremium: fromPremium,
+        mediaKind: sig.mediaKind,
+        direction: ex?.direction ?? 'outgoing',
+        outcome: 'rejected',
+        startedAt: ex?.startedAt ?? now,
+        endedAt: now,
+        seen: true,
+      }));
+      schedulePersist();
+      pushCallHistoryToUser(fromCode);
+      pushCallHistoryToUser(toCode);
+      return;
+    }
+
+    if (sig.kind === 'hangup') {
+      const ringTimer = pendingCallRingTimers.get(sig.callId);
+      if (ringTimer) {
+        clearTimeout(ringTimer);
+        pendingCallRingTimers.delete(sig.callId);
+      }
+      let didNotifyMissedPush = false;
+      upsertCallLogForOwner(fromCode, sig.callId, (ex) => {
+        const wasConnected = Boolean(ex?.connectedAt);
+        const dir = ex?.direction ?? 'outgoing';
+        const dur = wasConnected
+          ? sig.durationSec ??
+            Math.max(1, Math.round((now - (ex?.connectedAt ?? now)) / 1000))
+          : undefined;
+        return {
+          id: sig.callId,
+          peerCode: toCode,
+          peerName: ex?.peerName || toName,
+          peerPremium: toPremium,
+          mediaKind: sig.mediaKind,
+          direction: dir,
+          outcome: wasConnected
+            ? dir === 'incoming'
+              ? 'received'
+              : 'outgoing_answered'
+            : dir === 'incoming'
+            ? 'missed'
+            : 'no_answer',
+          startedAt: ex?.startedAt ?? now,
+          connectedAt: ex?.connectedAt,
+          endedAt: now,
+          durationSec: dur,
+          seen: dir === 'outgoing' ? true : ex?.seen ?? wasConnected,
+        };
+      });
+      upsertCallLogForOwner(toCode, sig.callId, (ex) => {
+        const wasConnected = Boolean(ex?.connectedAt);
+        const dir = ex?.direction ?? 'incoming';
+        const dur = wasConnected
+          ? sig.durationSec ??
+            Math.max(1, Math.round((now - (ex?.connectedAt ?? now)) / 1000))
+          : undefined;
+        if (!wasConnected && dir === 'incoming' && sig.reason === 'no_answer') {
+          didNotifyMissedPush = true;
+        }
+        return {
+          id: sig.callId,
+          peerCode: fromCode,
+          peerName: ex?.peerName || fromName,
+          peerPremium: fromPremium,
+          mediaKind: sig.mediaKind,
+          direction: dir,
+          outcome: wasConnected
+            ? dir === 'incoming'
+              ? 'received'
+              : 'outgoing_answered'
+            : dir === 'incoming'
+            ? 'missed'
+            : 'no_answer',
+          startedAt: ex?.startedAt ?? now,
+          connectedAt: ex?.connectedAt,
+          endedAt: now,
+          durationSec: dur,
+          seen: wasConnected ? true : dir === 'outgoing' ? true : Boolean(ex?.seen),
+        };
+      });
+
+      if (didNotifyMissedPush && !missedPushSentCallIds.has(sig.callId)) {
+        markBoundedSet(missedPushSentCallIds, sig.callId, 1000);
+        void sendWebPushToCode(toCode, {
+          title: fromName,
+          body:
+            sig.mediaKind === 'video'
+              ? 'Appel vidéo manqué (sans réponse)'
+              : 'Appel vocal manqué (sans réponse)',
+          tag: `missed-call-${sig.callId}`,
+          url: `/?tab=calls`,
+          type: 'message',
+        });
+      }
+
+      schedulePersist();
+      pushCallHistoryToUser(fromCode);
+      pushCallHistoryToUser(toCode);
+    }
+  };
+
   // Signalisation des appels audio et vidéo WebRTC
   app.post('/api/calls/signal', (req, res) => {
     const body = req.body as Partial<ServerCallSignal>;
@@ -5501,6 +5817,17 @@ async function startServer() {
       participantCodes: Array.isArray(body.participantCodes)
         ? body.participantCodes.map((c) => String(c).trim().toUpperCase())
         : undefined,
+      reason:
+        body.reason === 'no_answer' ||
+        body.reason === 'rejected' ||
+        body.reason === 'hangup' ||
+        body.reason === 'cancelled'
+          ? body.reason
+          : undefined,
+      durationSec:
+        typeof body.durationSec === 'number' && Number.isFinite(body.durationSec)
+          ? Math.max(0, Math.round(body.durationSec))
+          : undefined,
       createdAt: typeof body.createdAt === 'number' ? body.createdAt : now,
       serverReceivedAt: now,
     };
@@ -5509,6 +5836,7 @@ async function startServer() {
       existing.push(sig);
       callSignalStore.set(toCode, existing.slice(-100));
     }
+    recordServerCallSignal(sig);
     pushToUserSockets(toCode, { type: 'call:signal', signal: sig });
     if (sig.kind === 'invite' && !sig.groupCode) {
       void sendWebPushToCode(toCode, {
@@ -5523,6 +5851,56 @@ async function startServer() {
       });
     }
     res.json({ ok: true, serverTime: now });
+  });
+
+  app.get('/api/calls/history', (req, res) => {
+    const rawCode = typeof req.query.code === 'string' ? req.query.code : '';
+    const code = rawCode.trim().toUpperCase();
+    const authCheck = verifyCallerForCode(req, code);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    const calls = [...(callHistoryByCode.get(code) ?? [])].sort(
+      (a, b) => b.startedAt - a.startedAt
+    );
+    res.json({ calls });
+  });
+
+  app.post('/api/calls/history/seen', (req, res) => {
+    const body = req.body as { code?: string };
+    const code = typeof body?.code === 'string' ? body.code.trim().toUpperCase() : '';
+    const authCheck = verifyCallerForCode(req, code);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    const list = callHistoryByCode.get(code) ?? [];
+    let changed = false;
+    for (const item of list) {
+      if (!item.seen) {
+        item.seen = true;
+        changed = true;
+      }
+    }
+    if (changed) {
+      callHistoryByCode.set(code, list);
+      schedulePersist();
+    }
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/calls/history', (req, res) => {
+    const rawCode = typeof req.query.code === 'string' ? req.query.code : '';
+    const code = rawCode.trim().toUpperCase();
+    const authCheck = verifyCallerForCode(req, code);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    callHistoryByCode.delete(code);
+    schedulePersist();
+    res.json({ ok: true });
   });
 
   // Groupes de chat (création et gestion réservées aux comptes Premium certifiés)
@@ -8030,6 +8408,7 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
             list.push(sig);
             callSignalStore.set(toCode, list.slice(-100));
           }
+          recordServerCallSignal(sig);
           pushToUserSockets(toCode, { type: 'call:signal', signal: sig });
         } else if (
           msg.type === 'relay:ack' &&

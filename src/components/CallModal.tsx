@@ -55,6 +55,7 @@ export const CallModal: React.FC<CallModalProps> = ({
   onToggleCamera,
 }) => {
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [ringElapsedSec, setRingElapsedSec] = useState(0);
 
   useEffect(() => {
     if (call.status !== 'connected') {
@@ -64,6 +65,18 @@ export const CallModal: React.FC<CallModalProps> = ({
     const start = Date.now();
     const timer = window.setInterval(() => {
       setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [call.status, call.callId]);
+
+  useEffect(() => {
+    if (call.status !== 'ringing') {
+      setRingElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = window.setInterval(() => {
+      setRingElapsedSec(Math.min(60, Math.floor((Date.now() - start) / 1000)));
     }, 1000);
     return () => window.clearInterval(timer);
   }, [call.status, call.callId]);
@@ -91,16 +104,20 @@ export const CallModal: React.FC<CallModalProps> = ({
   const statusText = (() => {
     if (call.errorMessage) return call.errorMessage;
     if (call.status === 'ringing') {
-      return call.direction === 'incoming'
-        ? call.mediaKind === 'video'
+      if (call.direction === 'incoming') {
+        return call.mediaKind === 'video'
           ? 'Appel vidéo entrant…'
-          : 'Appel audio entrant…'
-        : 'Appel en cours…';
+          : 'Appel audio entrant…';
+      }
+      return `Appel en cours… (${formatDuration(ringElapsedSec)} / 01:00)`;
     }
     if (call.status === 'connecting') return 'Connexion en cours…';
     if (call.status === 'connected') return formatDuration(elapsedSec);
     return 'Appel terminé';
   })();
+
+  const isEndedNoAnswer =
+    call.status === 'ended' && Boolean(call.errorMessage);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 backdrop-blur-md p-0 sm:p-6">
@@ -136,7 +153,11 @@ export const CallModal: React.FC<CallModalProps> = ({
               </h2>
               {call.peerPremium && <VerifiedBadge size="sm" />}
             </div>
-            <p className="mt-0.5 text-xs text-slate-300 tabular-nums">
+            <p
+              className={`mt-0.5 text-xs tabular-nums ${
+                isEndedNoAnswer ? 'font-semibold text-rose-300' : 'text-slate-300'
+              }`}
+            >
               {call.mediaKind === 'video' ? 'Appel vidéo' : 'Appel vocal'} · {statusText}
             </p>
           </div>
@@ -146,12 +167,24 @@ export const CallModal: React.FC<CallModalProps> = ({
         </div>
 
         {/* Center Avatar when audio or waiting for remote video */}
-        {(!remoteStream || call.mediaKind === 'audio') && (
+        {(!remoteStream || call.mediaKind === 'audio' || isEndedNoAnswer) && (
           <div className="relative z-10 flex flex-col items-center justify-center gap-4 px-6 text-center">
-            <div className="flex h-28 w-28 items-center justify-center rounded-full bg-teal-700/80 ring-4 ring-teal-500/30 font-display text-3xl font-bold text-white shadow-lg">
+            <div
+              className={`flex h-28 w-28 items-center justify-center rounded-full font-display text-3xl font-bold text-white shadow-lg ${
+                isEndedNoAnswer
+                  ? 'bg-rose-700/80 ring-4 ring-rose-500/40'
+                  : 'bg-teal-700/80 ring-4 ring-teal-500/30'
+              }`}
+            >
               {initials}
             </div>
-            <p className="text-sm font-medium text-slate-200">{statusText}</p>
+            <p
+              className={`text-sm font-medium ${
+                isEndedNoAnswer ? 'text-rose-200 font-semibold' : 'text-slate-200'
+              }`}
+            >
+              {statusText}
+            </p>
           </div>
         )}
 
@@ -170,7 +203,19 @@ export const CallModal: React.FC<CallModalProps> = ({
 
         {/* Bottom Controls */}
         <div className="relative z-10 px-6 pb-8 pt-4 pb-safe">
-          {call.direction === 'incoming' && call.status === 'ringing' ? (
+          {call.status === 'ended' ? (
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                onClick={onHangup}
+                aria-label="Fermer l’écran d’appel"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-slate-800 hover:bg-slate-700 border border-white/15 px-6 text-sm font-semibold text-white shadow-lg transition-colors"
+              >
+                <PhoneOff className="h-4 w-4 text-rose-400" />
+                <span>Fermer</span>
+              </button>
+            </div>
+          ) : call.direction === 'incoming' && call.status === 'ringing' ? (
             <div className="flex items-center justify-center gap-6">
               <button
                 type="button"

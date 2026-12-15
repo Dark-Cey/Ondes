@@ -84,6 +84,8 @@ import { LegacyMigrationBanner } from './components/LegacyMigrationBanner';
 import type {
   AppThemeId,
   AttachmentType,
+  CallLogItem,
+  CallLogOutcome,
   CallMediaKind,
   CallSignalPayload,
   ChatMessage,
@@ -195,11 +197,71 @@ import {
 import { WelcomeGuideModal } from './components/WelcomeGuideModal';
 import { UsernameSetupGate } from './components/UsernameSetupGate';
 import { PollCreateModal } from './components/PollCreateModal';
+import { CallsHistoryView } from './components/CallsHistoryView';
 
 const PENDING_USERNAME_CODE_KEY = 'ondes_pending_username_code_v1';
 const CHAT_DRAFTS_STORAGE_KEY = 'ondes_chat_drafts_v1';
 const MONTHLY_USERNAME_ALERT_PREFIX = 'ondes_username_monthly_alert_v1_';
 const ONE_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+const CALL_RING_TIMEOUT_MS = 60_000;
+const INCOMING_RING_TIMEOUT_MS = 62_000;
+const CALL_LOGS_STORAGE_PREFIX = 'ondes_call_logs_v1_';
+
+function mergeCallLogLists(
+  localList: CallLogItem[],
+  remoteList: CallLogItem[]
+): CallLogItem[] {
+  const byId = new Map<string, CallLogItem>();
+  const rankOutcome = (outcome: CallLogOutcome): number => {
+    switch (outcome) {
+      case 'received':
+      case 'outgoing_answered':
+        return 3;
+      case 'rejected':
+        return 2;
+      default:
+        return 1;
+    }
+  };
+  const ingest = (entry: CallLogItem, isRemote: boolean) => {
+    const existing = byId.get(entry.id);
+    if (!existing) {
+      byId.set(entry.id, { ...entry });
+      return;
+    }
+    const existingRank = rankOutcome(existing.outcome);
+    const nextRank = rankOutcome(entry.outcome);
+    const chosenOutcome =
+      nextRank > existingRank ? entry.outcome : existing.outcome;
+    const connectedAt = existing.connectedAt ?? entry.connectedAt;
+    const durationSec = Math.max(
+      existing.durationSec ?? 0,
+      entry.durationSec ?? 0
+    );
+    byId.set(entry.id, {
+      ...existing,
+      peerName:
+        (isRemote ? entry.peerName : existing.peerName) ||
+        existing.peerName ||
+        entry.peerName,
+      peerPremium: Boolean(existing.peerPremium || entry.peerPremium),
+      outcome: chosenOutcome,
+      startedAt: Math.min(existing.startedAt, entry.startedAt),
+      connectedAt,
+      endedAt: Math.max(existing.endedAt ?? 0, entry.endedAt ?? 0) || undefined,
+      durationSec: durationSec > 0 ? durationSec : undefined,
+      seen:
+        chosenOutcome === 'missed'
+          ? Boolean(existing.seen || entry.seen)
+          : true,
+    });
+  };
+  for (const item of localList) ingest(item, false);
+  for (const item of remoteList) ingest(item, true);
+  return Array.from(byId.values())
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .slice(0, 150);
+}
 
 interface PeerLink {
   pc: RTCPeerConnection;
@@ -408,8 +470,9 @@ export default function App() {
   const [shorts, setShorts] = useState<ShortItem[]>([]);
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<
-    'chats' | 'rencontre' | 'directory' | 'shorts' | 'outbox'
+    'chats' | 'calls' | 'rencontre' | 'directory' | 'shorts' | 'outbox'
   >('chats');
+  const [callLogs, setCallLogs] = useState<CallLogItem[]>([]);
   const [showSarceyOverlay, setShowSarceyOverlay] = useState(false);
   const [incomingInvitations, setIncomingInvitations] = useState<
     FriendInvitation[]
@@ -669,7 +732,20 @@ export default function App() {
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ONLINE_ICE_SERVERS);
   const callDisconnectTimerRef = useRef<number | null>(null);
+  const callRingTimeoutRef = useRef<number | null>(null);
+  const callEndCloseTimerRef = useRef<number | null>(null);
   const ringtoneTimerRef = useRef<number | null>(null);
+  const activeCallMetaRef = useRef<{
+    callId: string;
+    peerCode: string;
+    peerName: string;
+    peerPremium?: boolean;
+    mediaKind: CallMediaKind;
+    direction: 'outgoing' | 'incoming';
+    startedAt: number;
+    connectedAt?: number;
+  } | null>(null);
+  const fetchCallHistoryRef = useRef<() => Promise<void>>(async () => {});
 
   const activeGroupCallRef = useRef<ActiveGroupCallSession | null>(null);
   const groupLocalStreamRef = useRef<MediaStream | null>(null);
@@ -743,6 +819,198 @@ export default function App() {
       setToast((prev) => (prev === msg ? '' : prev));
     }, 3800);
   }, []);
+
+  const persistCallLogsToStorage = useCallback(
+    (ownerCode: string, nextLogs: CallLogItem[]) => {
+      const clean = ownerCode.trim().toUpperCase();
+      if (!clean) return;
+      try {
+        localStorage.setItem(
+          `${CALL_LOGS_STORAGE_PREFIX}${clean}`,
+          JSON.stringify(nextLogs.slice(0, 150))
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    []
+  );
+
+  const upsertLocalCallLog = useCallback(
+    (entry: CallLogItem) => {
+      const ownerCode = profileRef.current?.code;
+      setCallLogs((prev) => {
+        const merged = mergeCallLogLists(prev, [entry]);
+        if (ownerCode) {
+          persistCallLogsToStorage(ownerCode, merged);
+        }
+        return merged;
+      });
+    },
+    [persistCallLogsToStorage]
+  );
+
+  const finalizeCallMetaOutcome = useCallback(
+    (
+      callId: string,
+      outcome: CallLogOutcome,
+      opts?: { durationSec?: number; seen?: boolean }
+    ) => {
+      const meta = activeCallMetaRef.current;
+      const cur = activeCallRef.current;
+      const source =
+        meta && meta.callId === callId
+          ? meta
+          : cur && cur.callId === callId
+          ? {
+              callId: cur.callId,
+              peerCode: cur.peerCode,
+              peerName: cur.peerName,
+              peerPremium: cur.peerPremium,
+              mediaKind: cur.mediaKind,
+              direction: cur.direction,
+              startedAt: Date.now(),
+              connectedAt: undefined,
+            }
+          : null;
+      if (!source) return;
+      const now = Date.now();
+      const computedDuration =
+        opts?.durationSec ??
+        (source.connectedAt
+          ? Math.max(1, Math.round((now - source.connectedAt) / 1000))
+          : undefined);
+      upsertLocalCallLog({
+        id: source.callId,
+        peerCode: source.peerCode.toUpperCase(),
+        peerName: source.peerName,
+        peerPremium: source.peerPremium,
+        mediaKind: source.mediaKind,
+        direction: source.direction,
+        outcome,
+        startedAt: source.startedAt,
+        connectedAt: source.connectedAt,
+        endedAt: now,
+        durationSec: computedDuration,
+        seen:
+          opts?.seen !== undefined
+            ? opts.seen
+            : outcome === 'missed'
+            ? activeTabRef.current === 'calls'
+            : true,
+      });
+      if (meta && meta.callId === callId) {
+        activeCallMetaRef.current = null;
+      }
+    },
+    [upsertLocalCallLog]
+  );
+
+  const fetchCallHistory = useCallback(async () => {
+    const currentProfile = profileRef.current;
+    if (!currentProfile?.code || !isOnline) return;
+    try {
+      const res = await fetch(
+        `/api/calls/history?code=${encodeURIComponent(currentProfile.code)}`,
+        {
+          cache: 'no-store',
+          headers: buildApiHeaders(false, currentProfile.syncKey),
+        }
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as { calls?: CallLogItem[] };
+      if (!Array.isArray(data.calls)) return;
+      setCallLogs((prev) => {
+        const merged = mergeCallLogLists(prev, data.calls ?? []);
+        persistCallLogsToStorage(currentProfile.code, merged);
+        return merged;
+      });
+    } catch {
+      // ignore transient network error
+    }
+  }, [buildApiHeaders, isOnline, persistCallLogsToStorage]);
+
+  useEffect(() => {
+    fetchCallHistoryRef.current = fetchCallHistory;
+  }, [fetchCallHistory]);
+
+  const markMissedCallsSeen = useCallback(() => {
+    const currentProfile = profileRef.current;
+    if (!currentProfile?.code) return;
+    setCallLogs((prev) => {
+      if (!prev.some((c) => !c.seen)) return prev;
+      const next = prev.map((c) => (c.seen ? c : { ...c, seen: true }));
+      persistCallLogsToStorage(currentProfile.code, next);
+      return next;
+    });
+    if (isOnline) {
+      fetch('/api/calls/history/seen', {
+        method: 'POST',
+        headers: buildApiHeaders(true, currentProfile.syncKey),
+        body: JSON.stringify({ code: currentProfile.code }),
+      }).catch(() => {
+        // ignore transient network error
+      });
+    }
+  }, [buildApiHeaders, isOnline, persistCallLogsToStorage]);
+
+  const handleClearCallHistory = useCallback(() => {
+    const currentProfile = profileRef.current;
+    if (!currentProfile?.code) return;
+    setCallLogs([]);
+    try {
+      localStorage.removeItem(
+        `${CALL_LOGS_STORAGE_PREFIX}${currentProfile.code.toUpperCase()}`
+      );
+    } catch {
+      // ignore storage restriction
+    }
+    if (isOnline) {
+      fetch(
+        `/api/calls/history?code=${encodeURIComponent(currentProfile.code)}`,
+        {
+          method: 'DELETE',
+          headers: buildApiHeaders(false, currentProfile.syncKey),
+        }
+      ).catch(() => {
+        // ignore transient network error
+      });
+    }
+    showNotice('Journal d’appels effacé.');
+  }, [buildApiHeaders, isOnline, showNotice]);
+
+  useEffect(() => {
+    if (!profile?.code) {
+      setCallLogs([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(
+        `${CALL_LOGS_STORAGE_PREFIX}${profile.code.toUpperCase()}`
+      );
+      if (raw) {
+        const parsed = JSON.parse(raw) as CallLogItem[];
+        if (Array.isArray(parsed)) {
+          setCallLogs(parsed);
+        }
+      } else {
+        setCallLogs([]);
+      }
+    } catch {
+      setCallLogs([]);
+    }
+  }, [profile?.code]);
+
+  useEffect(() => {
+    if (activeTab === 'calls') {
+      markMissedCallsSeen();
+    }
+  }, [activeTab, markMissedCallsSeen]);
+
+  const unseenMissedCallsCount = useMemo(
+    () => callLogs.filter((c) => c.outcome === 'missed' && !c.seen).length,
+    [callLogs]
+  );
 
   const cloudBackupTimerRef = useRef<number | null>(null);
   const quotaNotifiedRef = useRef<boolean>(false);
@@ -1812,6 +2080,10 @@ export default function App() {
 
   const cleanupCallMedia = useCallback(() => {
     stopRingtone();
+    if (callRingTimeoutRef.current !== null) {
+      window.clearTimeout(callRingTimeoutRef.current);
+      callRingTimeoutRef.current = null;
+    }
     if (callDisconnectTimerRef.current !== null) {
       window.clearTimeout(callDisconnectTimerRef.current);
       callDisconnectTimerRef.current = null;
@@ -1898,11 +2170,22 @@ export default function App() {
 
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'connected') {
+          if (callRingTimeoutRef.current !== null) {
+            window.clearTimeout(callRingTimeoutRef.current);
+            callRingTimeoutRef.current = null;
+          }
           if (callDisconnectTimerRef.current !== null) {
             window.clearTimeout(callDisconnectTimerRef.current);
             callDisconnectTimerRef.current = null;
           }
           stopRingtone();
+          if (
+            activeCallMetaRef.current &&
+            activeCallMetaRef.current.callId === callId &&
+            !activeCallMetaRef.current.connectedAt
+          ) {
+            activeCallMetaRef.current.connectedAt = Date.now();
+          }
           setActiveCall((prev) =>
             prev && prev.callId === callId
               ? { ...prev, status: 'connected' }
@@ -1925,6 +2208,22 @@ export default function App() {
                 cur.callId === callId &&
                 pc.connectionState !== 'connected'
               ) {
+                const wasConnected = Boolean(
+                  cur.status === 'connected' ||
+                    (activeCallMetaRef.current?.callId === callId &&
+                      activeCallMetaRef.current.connectedAt)
+                );
+                finalizeCallMetaOutcome(
+                  callId,
+                  wasConnected
+                    ? cur.direction === 'incoming'
+                      ? 'received'
+                      : 'outgoing_answered'
+                    : cur.direction === 'incoming'
+                    ? 'missed'
+                    : 'no_answer',
+                  { seen: true }
+                );
                 cleanupCallMedia();
                 setActiveCall(null);
                 showNotice('Appel terminé (connexion perdue).');
@@ -1941,6 +2240,22 @@ export default function App() {
           }
           const cur = activeCallRef.current;
           if (cur && cur.callId === callId) {
+            const wasConnected = Boolean(
+              cur.status === 'connected' ||
+                (activeCallMetaRef.current?.callId === callId &&
+                  activeCallMetaRef.current.connectedAt)
+            );
+            finalizeCallMetaOutcome(
+              callId,
+              wasConnected
+                ? cur.direction === 'incoming'
+                  ? 'received'
+                  : 'outgoing_answered'
+                : cur.direction === 'incoming'
+                ? 'missed'
+                : 'no_answer',
+              { seen: true }
+            );
             cleanupCallMedia();
             setActiveCall(null);
             showNotice('Appel terminé.');
@@ -1951,7 +2266,14 @@ export default function App() {
       callPcRef.current = pc;
       return pc;
     },
-    [cleanupCallMedia, profile, sendCallSignal, showNotice, stopRingtone]
+    [
+      cleanupCallMedia,
+      finalizeCallMetaOutcome,
+      profile,
+      sendCallSignal,
+      showNotice,
+      stopRingtone,
+    ]
   );
 
   const cleanupGroupCallMedia = useCallback(() => {
@@ -2374,6 +2696,11 @@ export default function App() {
       }
 
       if (sig.kind === 'invite') {
+        const ageMs =
+          Date.now() - (sig.serverReceivedAt ?? sig.createdAt ?? Date.now());
+        if (ageMs > 65_000) {
+          return;
+        }
         if (curGroup || (cur && cur.callId !== sig.callId)) {
           sendCallSignal({
             id: crypto.randomUUID(),
@@ -2384,11 +2711,16 @@ export default function App() {
             fromName: profile.name,
             fromPremium: Boolean(profile.isPremium),
             toCode: sig.fromCode,
+            reason: 'rejected',
             createdAt: Date.now(),
           });
           return;
         }
         if (!cur) {
+          if (callEndCloseTimerRef.current !== null) {
+            window.clearTimeout(callEndCloseTimerRef.current);
+            callEndCloseTimerRef.current = null;
+          }
           const matched = contacts.find(
             (c) => c.code.toUpperCase() === sig.fromCode.toUpperCase()
           );
@@ -2401,12 +2733,39 @@ export default function App() {
             direction: 'incoming',
             status: 'ringing',
           };
+          activeCallMetaRef.current = {
+            callId: sig.callId,
+            peerCode: session.peerCode,
+            peerName: session.peerName,
+            peerPremium: session.peerPremium,
+            mediaKind: sig.mediaKind,
+            direction: 'incoming',
+            startedAt: sig.serverReceivedAt ?? sig.createdAt ?? Date.now(),
+          };
           setActiveCall(session);
           stopRingtone();
           playNotifySound('call');
           ringtoneTimerRef.current = window.setInterval(() => {
             playNotifySound('call');
           }, 2200);
+
+          if (callRingTimeoutRef.current !== null) {
+            window.clearTimeout(callRingTimeoutRef.current);
+          }
+          callRingTimeoutRef.current = window.setTimeout(() => {
+            callRingTimeoutRef.current = null;
+            const latest = activeCallRef.current;
+            if (
+              latest &&
+              latest.callId === sig.callId &&
+              latest.status === 'ringing'
+            ) {
+              finalizeCallMetaOutcome(sig.callId, 'missed');
+              cleanupCallMedia();
+              setActiveCall(null);
+              showNotice(`Appel manqué de ${session.peerName}.`);
+            }
+          }, INCOMING_RING_TIMEOUT_MS);
 
           if (profile.notificationsEnabled ?? true) {
             void showSystemNotification(
@@ -2425,6 +2784,17 @@ export default function App() {
 
       if (sig.kind === 'accept' && cur.direction === 'outgoing') {
         stopRingtone();
+        if (callRingTimeoutRef.current !== null) {
+          window.clearTimeout(callRingTimeoutRef.current);
+          callRingTimeoutRef.current = null;
+        }
+        if (
+          activeCallMetaRef.current &&
+          activeCallMetaRef.current.callId === sig.callId &&
+          !activeCallMetaRef.current.connectedAt
+        ) {
+          activeCallMetaRef.current.connectedAt = Date.now();
+        }
         setActiveCall((prev) =>
           prev && prev.callId === sig.callId
             ? { ...prev, status: 'connecting' }
@@ -2448,6 +2818,7 @@ export default function App() {
               createdAt: Date.now(),
             });
           } catch {
+            finalizeCallMetaOutcome(sig.callId, 'no_answer', { seen: true });
             cleanupCallMedia();
             setActiveCall(null);
             showNotice("Impossible d'établir la connexion audio/vidéo.");
@@ -2483,12 +2854,20 @@ export default function App() {
             sdp: answer.sdp,
             createdAt: Date.now(),
           });
+          if (
+            activeCallMetaRef.current &&
+            activeCallMetaRef.current.callId === sig.callId &&
+            !activeCallMetaRef.current.connectedAt
+          ) {
+            activeCallMetaRef.current.connectedAt = Date.now();
+          }
           setActiveCall((prev) =>
             prev && prev.callId === sig.callId
               ? { ...prev, status: 'connected' }
               : prev
           );
         } catch {
+          finalizeCallMetaOutcome(sig.callId, 'missed');
           cleanupCallMedia();
           setActiveCall(null);
           showNotice("Échec lors de la réponse à l'appel.");
@@ -2508,6 +2887,17 @@ export default function App() {
           }
           pendingIceRef.current = [];
           stopRingtone();
+          if (callRingTimeoutRef.current !== null) {
+            window.clearTimeout(callRingTimeoutRef.current);
+            callRingTimeoutRef.current = null;
+          }
+          if (
+            activeCallMetaRef.current &&
+            activeCallMetaRef.current.callId === sig.callId &&
+            !activeCallMetaRef.current.connectedAt
+          ) {
+            activeCallMetaRef.current.connectedAt = Date.now();
+          }
           setActiveCall((prev) =>
             prev && prev.callId === sig.callId
               ? { ...prev, status: 'connected' }
@@ -2531,10 +2921,42 @@ export default function App() {
         return;
       }
 
-      if (sig.kind === 'reject' || sig.kind === 'hangup') {
+      if (sig.kind === 'reject') {
+        finalizeCallMetaOutcome(cur.callId, 'rejected', { seen: true });
         cleanupCallMedia();
         setActiveCall(null);
-        showNotice(sig.kind === 'reject' ? 'Appel refusé.' : 'Appel terminé.');
+        showNotice('Appel refusé.');
+        return;
+      }
+
+      if (sig.kind === 'hangup') {
+        const wasConnected = Boolean(
+          cur.status === 'connected' ||
+            (activeCallMetaRef.current?.callId === cur.callId &&
+              activeCallMetaRef.current.connectedAt)
+        );
+        if (wasConnected) {
+          finalizeCallMetaOutcome(
+            cur.callId,
+            cur.direction === 'incoming' ? 'received' : 'outgoing_answered',
+            { durationSec: sig.durationSec, seen: true }
+          );
+          cleanupCallMedia();
+          setActiveCall(null);
+          showNotice('Appel terminé.');
+        } else if (cur.direction === 'incoming') {
+          finalizeCallMetaOutcome(cur.callId, 'missed');
+          cleanupCallMedia();
+          setActiveCall(null);
+          showNotice(`Appel manqué de ${cur.peerName}.`);
+        } else {
+          finalizeCallMetaOutcome(cur.callId, 'no_answer', { seen: true });
+          cleanupCallMedia();
+          setActiveCall(null);
+          showNotice(
+            sig.reason === 'no_answer' ? 'Appel sans réponse.' : 'Appel terminé.'
+          );
+        }
       }
     },
     [
@@ -2543,6 +2965,7 @@ export default function App() {
       contacts,
       createCallPeerConnection,
       createGroupPeerConnection,
+      finalizeCallMetaOutcome,
       isPremiumCertified,
       profile,
       sendCallSignal,
@@ -2702,6 +3125,7 @@ export default function App() {
             code?: string;
             isOnline?: boolean;
             lastSeenAt?: number;
+            calls?: CallLogItem[];
           };
           if (parsed.type === 'relay:message' && parsed.message) {
             const m = parsed.message;
@@ -2746,6 +3170,12 @@ export default function App() {
             void handleIncomingAckRef.current(parsed.ack);
           } else if (parsed.type === 'call:signal' && parsed.signal) {
             void handleIncomingCallSignalRef.current(parsed.signal);
+          } else if (parsed.type === 'call:history' && Array.isArray(parsed.calls)) {
+            setCallLogs((prev) => {
+              const merged = mergeCallLogLists(prev, parsed.calls as CallLogItem[]);
+              persistCallLogsToStorage(currentProfile.code, merged);
+              return merged;
+            });
           } else if (parsed.type === 'group:updated' && parsed.group) {
             void upsertGroupContactRef
               .current(parsed.group)
@@ -3509,6 +3939,7 @@ export default function App() {
             }
           }
           void fetchRencontreInvitationsRef.current();
+          void fetchCallHistoryRef.current();
         } else if (
           forceFullAccountSync ||
           Date.now() - lastInvitePollAtRef.current >= (ecoMode ? 30_000 : 5_000)
@@ -3776,6 +4207,11 @@ export default function App() {
         setFocusInvitationsNonce((n) => n + 1);
         params.delete('tab');
         didConsumeUrlParam = true;
+      } else if (tabParam === 'calls') {
+        setActiveTab('calls');
+        setMobileView('list');
+        params.delete('tab');
+        didConsumeUrlParam = true;
       }
       if (didConsumeUrlParam) {
         const cleaned = params.toString();
@@ -3800,6 +4236,9 @@ export default function App() {
         setActiveTab('rencontre');
         setMobileView('list');
         setFocusInvitationsNonce((n) => n + 1);
+      } else if (data?.type === 'ondes:open-tab' && data.tab === 'calls') {
+        setActiveTab('calls');
+        setMobileView('list');
       }
     };
     navigator.serviceWorker.addEventListener('message', handleSwMessage);
@@ -5923,9 +6362,13 @@ export default function App() {
 
   const startCall = async (contact: Contact, mediaKind: CallMediaKind) => {
     if (!profile) return;
-    if (activeCallRef.current) {
+    if (activeCallRef.current && activeCallRef.current.status !== 'ended') {
       showNotice('Un appel est déjà en cours.');
       return;
+    }
+    if (callEndCloseTimerRef.current !== null) {
+      window.clearTimeout(callEndCloseTimerRef.current);
+      callEndCloseTimerRef.current = null;
     }
     if (
       typeof navigator === 'undefined' ||
@@ -5936,9 +6379,10 @@ export default function App() {
     }
 
     const callId = crypto.randomUUID();
+    const peerUpper = contact.code.toUpperCase();
     const session: ActiveCallSession = {
       callId,
-      peerCode: contact.code.toUpperCase(),
+      peerCode: peerUpper,
       peerName: contact.name,
       peerPremium: contact.isPremium,
       mediaKind,
@@ -5953,6 +6397,15 @@ export default function App() {
       });
       localStreamRef.current = stream;
       setLocalStream(stream);
+      activeCallMetaRef.current = {
+        callId,
+        peerCode: peerUpper,
+        peerName: contact.name,
+        peerPremium: contact.isPremium,
+        mediaKind,
+        direction: 'outgoing',
+        startedAt: Date.now(),
+      };
       setActiveCall(session);
 
       const pc = createCallPeerConnection(callId, contact.code, mediaKind);
@@ -5976,10 +6429,47 @@ export default function App() {
         fromCode: profile.code,
         fromName: profile.name,
         fromPremium: Boolean(profile.isPremium),
-        toCode: contact.code.toUpperCase(),
+        toCode: peerUpper,
         createdAt: Date.now(),
       });
+
+      if (callRingTimeoutRef.current !== null) {
+        window.clearTimeout(callRingTimeoutRef.current);
+      }
+      callRingTimeoutRef.current = window.setTimeout(() => {
+        callRingTimeoutRef.current = null;
+        const cur = activeCallRef.current;
+        if (!cur || cur.callId !== callId || cur.status !== 'ringing') {
+          return;
+        }
+        stopRingtone();
+        sendCallSignal({
+          id: crypto.randomUUID(),
+          callId,
+          kind: 'hangup',
+          reason: 'no_answer',
+          mediaKind,
+          fromCode: profile.code,
+          fromName: profile.name,
+          fromPremium: Boolean(profile.isPremium),
+          toCode: peerUpper,
+          createdAt: Date.now(),
+        });
+        cleanupCallMedia();
+        finalizeCallMetaOutcome(callId, 'no_answer', { seen: true });
+        setActiveCall({
+          ...cur,
+          status: 'ended',
+          errorMessage: 'Sans réponse',
+        });
+        showNotice('Appel sans réponse.');
+        callEndCloseTimerRef.current = window.setTimeout(() => {
+          callEndCloseTimerRef.current = null;
+          setActiveCall((prev) => (prev?.callId === callId ? null : prev));
+        }, 2400);
+      }, CALL_RING_TIMEOUT_MS);
     } catch {
+      activeCallMetaRef.current = null;
       cleanupCallMedia();
       setActiveCall(null);
       showNotice(
@@ -5994,6 +6484,10 @@ export default function App() {
     const cur = activeCallRef.current;
     if (!cur || !profile) return;
     stopRingtone();
+    if (callRingTimeoutRef.current !== null) {
+      window.clearTimeout(callRingTimeoutRef.current);
+      callRingTimeoutRef.current = null;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
@@ -6001,6 +6495,13 @@ export default function App() {
       });
       localStreamRef.current = stream;
       setLocalStream(stream);
+      if (
+        activeCallMetaRef.current &&
+        activeCallMetaRef.current.callId === cur.callId &&
+        !activeCallMetaRef.current.connectedAt
+      ) {
+        activeCallMetaRef.current.connectedAt = Date.now();
+      }
       setActiveCall((prev) =>
         prev && prev.callId === cur.callId
           ? { ...prev, status: 'connecting' }
@@ -6034,10 +6535,12 @@ export default function App() {
   const handleRejectIncomingCall = () => {
     const cur = activeCallRef.current;
     if (cur && profile) {
+      finalizeCallMetaOutcome(cur.callId, 'rejected', { seen: true });
       sendCallSignal({
         id: crypto.randomUUID(),
         callId: cur.callId,
         kind: 'reject',
+        reason: 'rejected',
         mediaKind: cur.mediaKind,
         fromCode: profile.code,
         fromName: profile.name,
@@ -6052,11 +6555,40 @@ export default function App() {
 
   const handleHangupCall = () => {
     const cur = activeCallRef.current;
+    if (cur?.status === 'ended') {
+      if (callEndCloseTimerRef.current !== null) {
+        window.clearTimeout(callEndCloseTimerRef.current);
+        callEndCloseTimerRef.current = null;
+      }
+      cleanupCallMedia();
+      setActiveCall(null);
+      return;
+    }
     if (cur && profile) {
+      const meta = activeCallMetaRef.current;
+      const connectedAt =
+        meta && meta.callId === cur.callId ? meta.connectedAt : undefined;
+      const wasConnected = Boolean(cur.status === 'connected' || connectedAt);
+      const durationSec = connectedAt
+        ? Math.max(1, Math.round((Date.now() - connectedAt) / 1000))
+        : undefined;
+      finalizeCallMetaOutcome(
+        cur.callId,
+        wasConnected
+          ? cur.direction === 'incoming'
+            ? 'received'
+            : 'outgoing_answered'
+          : cur.direction === 'incoming'
+          ? 'missed'
+          : 'no_answer',
+        { durationSec, seen: true }
+      );
       sendCallSignal({
         id: crypto.randomUUID(),
         callId: cur.callId,
         kind: 'hangup',
+        reason: wasConnected ? 'hangup' : 'cancelled',
+        durationSec,
         mediaKind: cur.mediaKind,
         fromCode: profile.code,
         fromName: profile.name,
@@ -7989,6 +8521,7 @@ export default function App() {
       syncPendingMessages(true),
       handleRefreshCertificationStatus(),
       refreshOwnerTotalUsers(),
+      fetchCallHistory(),
     ]);
     await reloadStore();
     showNotice('Discussions, contacts et statuts actualisés.');
@@ -8092,6 +8625,22 @@ export default function App() {
             }`}
           >
             Discussions
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('calls')}
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 dark:hover:text-slate-100 ${
+              activeTab === 'calls'
+                ? 'text-teal-700 dark:text-teal-400 font-semibold'
+                : ''
+            }`}
+          >
+            <span>Appels</span>
+            {unseenMissedCallsCount > 0 && (
+              <span className="inline-flex min-w-[18px] h-[18px] items-center justify-center rounded-md bg-rose-600 px-1 text-[10px] font-bold text-white tabular-nums">
+                {unseenMissedCallsCount}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -8372,6 +8921,7 @@ export default function App() {
         <aside
           className={`relative ${
             mobileView === 'thread' ||
+            activeTab === 'calls' ||
             activeTab === 'rencontre' ||
             activeTab === 'directory' ||
             activeTab === 'outbox' ||
@@ -8443,6 +8993,21 @@ export default function App() {
               )}
 
               <div className="flex items-center gap-1 sm:gap-1.5 lg:gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('calls')}
+                  aria-label="Journal d’appels"
+                  title="Appels manqués, reçus et émis"
+                  className="lg:hidden relative inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <Phone className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                  <span>Appels</span>
+                  {unseenMissedCallsCount > 0 && (
+                    <span className="inline-flex min-w-[16px] h-[16px] items-center justify-center rounded-md bg-rose-600 px-1 text-[9px] font-bold text-white tabular-nums">
+                      {unseenMissedCallsCount}
+                    </span>
+                  )}
+                </button>
 
                 <button
                   type="button"
@@ -8783,7 +9348,52 @@ export default function App() {
               />
             </>
           )}
-          {activeTab === 'rencontre' && profile ? (
+          {activeTab === 'calls' && profile ? (
+            <CallsHistoryView
+              calls={callLogs}
+              contacts={contacts}
+              onStartCall={(peerCode, peerName, mediaKind, peerPremium) => {
+                const clean = peerCode.trim().toUpperCase();
+                const matched = contacts.find(
+                  (c) => !c.isGroup && c.code.toUpperCase() === clean
+                );
+                const targetContact: Contact = matched ?? {
+                  id: `call-peer-${clean}`,
+                  code: clean,
+                  name: peerName || clean,
+                  isPremium: peerPremium,
+                  lastMessageAt: Date.now(),
+                  unreadCount: 0,
+                };
+                void startCall(targetContact, mediaKind);
+              }}
+              onOpenChatByCode={(peerCode, peerName) => {
+                const clean = peerCode.trim().toUpperCase();
+                const matched = contacts.find(
+                  (c) => !c.isGroup && c.code.toUpperCase() === clean
+                );
+                if (matched) {
+                  void handleOpenContact(matched);
+                  return;
+                }
+                const created: Contact = {
+                  id: crypto.randomUUID(),
+                  code: clean,
+                  name: peerName || clean,
+                  lastMessageAt: Date.now(),
+                  unreadCount: 0,
+                };
+                void saveContact(created)
+                  .then(() => reloadStore())
+                  .then(() => handleOpenContact(created));
+              }}
+              onClearHistory={handleClearCallHistory}
+              onBackToChats={() => {
+                setActiveTab('chats');
+                setMobileView('list');
+              }}
+            />
+          ) : activeTab === 'rencontre' && profile ? (
             <RencontreView
               myCode={profile.code}
               profile={profile}

@@ -340,7 +340,32 @@ export interface CallSignalPayload {
   groupCode?: string;
   groupName?: string;
   participantCodes?: string[];
+  reason?: 'no_answer' | 'rejected' | 'hangup' | 'cancelled';
+  durationSec?: number;
   createdAt: number;
+  serverReceivedAt?: number;
+}
+
+export type CallLogOutcome =
+  | 'missed'
+  | 'received'
+  | 'outgoing_answered'
+  | 'no_answer'
+  | 'rejected';
+
+export interface CallLogItem {
+  id: string;
+  peerCode: string;
+  peerName: string;
+  peerPremium?: boolean;
+  mediaKind: CallMediaKind;
+  direction: 'incoming' | 'outgoing';
+  outcome: CallLogOutcome;
+  startedAt: number;
+  connectedAt?: number;
+  endedAt?: number;
+  durationSec?: number;
+  seen?: boolean;
 }
 
 export interface DeliveryReceiptEvent {

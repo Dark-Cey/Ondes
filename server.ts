@@ -2016,7 +2016,7 @@ function buildStateSnapshot() {
         ? latestUrgentNotice
         : null,
     friendInvitations: Array.from(friendInvitationsStore.values()).slice(-1500),
-    hydratedDirectory: Array.from(hydratedDirectoryByCode.values()).slice(-1000),
+    hydratedDirectory: Array.from(hydratedDirectoryByCode.values()).slice(-10000),
     callHistory: Array.from(callHistoryByCode.entries()).slice(-1000),
   });
 }
@@ -6726,7 +6726,7 @@ async function startServer() {
         updatedAt?: number;
       }>;
     };
-    const entries = Array.isArray(body?.entries) ? body.entries.slice(0, 500) : [];
+    const entries = Array.isArray(body?.entries) ? body.entries.slice(0, 5000) : [];
     let stored = 0;
     for (const item of entries) {
       const code =
@@ -7028,8 +7028,8 @@ async function startServer() {
     const qNorm = normalizeSearchFold(qRaw);
     const requestedLimit = Number(req.query.limit);
     const limit = Number.isFinite(requestedLimit)
-      ? Math.max(1, Math.min(500, Math.floor(requestedLimit)))
-      : 250;
+      ? Math.max(1, Math.min(5000, Math.floor(requestedLimit)))
+      : 5000;
 
     const callerAccount = accountByCode.get(callerCode);
     const callerCityNorm = callerAccount?.city

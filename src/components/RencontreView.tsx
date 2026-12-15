@@ -191,7 +191,7 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
   const [blockedCount, setBlockedCount] = useState<number>(0);
   const [blockedCodesSet, setBlockedCodesSet] = useState<Set<string>>(new Set());
   const [dismissedCodes, setDismissedCodes] = useState<Set<string>>(new Set());
-  const [showAllSuggestions, setShowAllSuggestions] = useState(false);
+  const [showAllSuggestions, setShowAllSuggestions] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -309,7 +309,7 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
       try {
         const params = new URLSearchParams({
           code: myCode,
-          limit: '250',
+          limit: '5000',
         });
         if (queryText.trim()) {
           params.set('q', queryText.trim());
@@ -548,7 +548,7 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
       })
       .map((item) => item.user);
 
-    return scored.slice(0, 30);
+    return scored;
   }, [
     blockedCodesSet,
     dismissedCodes,
@@ -570,8 +570,7 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
         const bRich = b.mood ? 3 : b.isOnline ? 2 : b.isPremium ? 1 : 0;
         if (aRich !== bRich) return bRich - aRich;
         return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-      })
-      .slice(0, 24);
+      });
   }, [blockedCodesSet, users]);
 
   const getSuggestionReason = (u: RencontreUserItem): string => {
@@ -1098,10 +1097,10 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                      Suggestions pour vous
+                      Suggestions pour vous ({suggestedUsers.length})
                     </h2>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Comptes Ondes recommandés à ajouter à votre répertoire
+                      Tous les membres Ondes à ajouter à votre répertoire
                     </p>
                   </div>
                   {suggestedUsers.length > 12 && (
@@ -1111,7 +1110,9 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
                     >
                       <span>
-                        {showAllSuggestions ? 'Réduire' : 'Voir tout'}
+                        {showAllSuggestions
+                          ? 'Réduire'
+                          : `Voir tout (${suggestedUsers.length})`}
                       </span>
                       {showAllSuggestions ? (
                         <ChevronUp className="h-3.5 w-3.5" />
@@ -1122,13 +1123,23 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
                   )}
                 </div>
 
-                <div className="flex overflow-x-auto gap-3 pb-1 snap-x sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:overflow-visible sm:pb-0">
+                <div
+                  className={
+                    showAllSuggestions
+                      ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3'
+                      : 'flex overflow-x-auto gap-3 pb-1 snap-x sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:overflow-visible sm:pb-0'
+                  }
+                >
                   {visibleSuggestions.map((u) => {
                     const codeUpper = u.code.toUpperCase();
                     return (
                       <div
                         key={`sug-${codeUpper}`}
-                        className="relative flex flex-col justify-between gap-2.5 w-[215px] sm:w-auto shrink-0 snap-start rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5"
+                        className={`relative flex flex-col justify-between gap-2.5 ${
+                          showAllSuggestions
+                            ? 'w-full'
+                            : 'w-[215px] sm:w-auto shrink-0 snap-start'
+                        } rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5`}
                       >
                         <button
                           type="button"
@@ -1333,7 +1344,7 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
             ) : (
               <div className="space-y-2.5">
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 px-1">
-                  Tous les membres Ondes
+                  Tous les membres Ondes ({filteredUsers.length})
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {filteredUsers.map((user) => {

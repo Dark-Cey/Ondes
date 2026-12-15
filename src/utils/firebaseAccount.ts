@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getCountFromServer,
   getDoc,
   getDocFromServer,
@@ -10,9 +11,11 @@ import {
   getDocsFromServer,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
@@ -20,6 +23,7 @@ import {
   type DocumentReference,
   type DocumentSnapshot,
   type Query,
+  type QueryDocumentSnapshot,
   type QuerySnapshot,
 } from 'firebase/firestore';
 import {
@@ -2706,6 +2710,35 @@ export async function syncRencontreProfileToCloud(
   return true;
 }
 
+async function fetchCollectionDocsPaginated(
+  collectionName: string,
+  pageSize = 400,
+  maxPages = 25
+): Promise<Array<QueryDocumentSnapshot<DocumentData>>> {
+  const collected: Array<QueryDocumentSnapshot<DocumentData>> = [];
+  let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+  for (let page = 0; page < maxPages; page++) {
+    const q: Query<DocumentData> = lastDoc
+      ? query(
+          collection(db, collectionName),
+          orderBy(documentId()),
+          startAfter(lastDoc),
+          limit(pageSize)
+        )
+      : query(
+          collection(db, collectionName),
+          orderBy(documentId()),
+          limit(pageSize)
+        );
+    const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+    if (snap.empty) break;
+    collected.push(...snap.docs);
+    if (snap.docs.length < pageSize) break;
+    lastDoc = snap.docs[snap.docs.length - 1];
+  }
+  return collected;
+}
+
 export async function fetchPublicRencontreProfilesFromCloud(
   callerCode: string
 ): Promise<RencontreUserItem[]> {
@@ -2716,16 +2749,22 @@ export async function fetchPublicRencontreProfilesFromCloud(
   if (!currentUser) return [];
 
   const path = 'rencontre_profiles';
+  const byCode = new Map<string, RencontreUserItem>();
   try {
-    const snap = await getDocs(
-      query(
-        collection(db, path),
-        where('rencontreVisible', '==', true),
-        limit(200)
-      )
-    );
-    const results: RencontreUserItem[] = [];
-    snap.forEach((docSnap) => {
+    const isOwner = isLiveVerifiedOwnerSession(currentUser);
+    const docs = isOwner
+      ? await fetchCollectionDocsPaginated(path, 400, 25)
+      : (
+          await getDocs(
+            query(
+              collection(db, path),
+              where('rencontreVisible', '==', true),
+              limit(2000)
+            )
+          )
+        ).docs;
+
+    for (const docSnap of docs) {
       const d = docSnap.data() as {
         ondesCode?: unknown;
         displayName?: unknown;
@@ -2735,8 +2774,10 @@ export async function fetchPublicRencontreProfilesFromCloud(
         interests?: unknown;
         avatarData?: unknown;
         isPremium?: unknown;
+        rencontreVisible?: unknown;
         updatedAt?: { toMillis?: () => number };
       };
+      if (d.rencontreVisible === false) continue;
       const code =
         typeof d.ondesCode === 'string'
           ? d.ondesCode.trim().toUpperCase()
@@ -2747,7 +2788,7 @@ export async function fetchPublicRencontreProfilesFromCloud(
         code === 'OND-GUIDE' ||
         !/^OND-[A-Z0-9-]+$/.test(code)
       ) {
-        return;
+        continue;
       }
       const name =
         typeof d.displayName === 'string' && d.displayName.trim().length >= 2
@@ -2763,7 +2804,7 @@ export async function fetchPublicRencontreProfilesFromCloud(
             .slice(0, 5)
         : [];
       const avatarData = sanitizeAvatarDataForCloud(d.avatarData);
-      results.push({
+      byCode.set(code, {
         code,
         name,
         isPremium: Boolean(d.isPremium),
@@ -2778,23 +2819,75 @@ export async function fetchPublicRencontreProfilesFromCloud(
         mutualCount: 0,
         relation: 'none',
       });
-    });
-    return results;
+    }
+
+    if (isOwner) {
+      try {
+        const userDocs = await fetchCollectionDocsPaginated('users', 400, 25);
+        for (const docSnap of userDocs) {
+          const d = docSnap.data() as {
+            ondesCode?: unknown;
+            displayName?: unknown;
+            isPremium?: unknown;
+            updatedAt?: { toMillis?: () => number };
+          };
+          const code =
+            typeof d.ondesCode === 'string'
+              ? d.ondesCode.trim().toUpperCase()
+              : '';
+          if (
+            !code ||
+            code === cleanCaller ||
+            code === 'OND-GUIDE' ||
+            !/^OND-[A-Z0-9-]+$/.test(code) ||
+            code.length > 24 ||
+            byCode.has(code)
+          ) {
+            continue;
+          }
+          const name = sanitizeDisplayName(
+            typeof d.displayName === 'string' ? d.displayName : '',
+            code
+          );
+          const updatedMs =
+            typeof d.updatedAt?.toMillis === 'function'
+              ? d.updatedAt.toMillis()
+              : 0;
+          byCode.set(code, {
+            code,
+            name: name.slice(0, 64),
+            isPremium: Boolean(d.isPremium),
+            updatedAt: updatedMs,
+            lastSeenAt: updatedMs,
+            isOnline: false,
+            mutualCount: 0,
+            relation: 'none',
+          });
+        }
+      } catch (usersErr) {
+        if (isQuotaExhaustedError(usersErr)) {
+          markFirestoreQuotaExhausted();
+        }
+      }
+    }
+
+    return Array.from(byCode.values());
   } catch (error) {
     if (isQuotaExhaustedError(error)) {
       markFirestoreQuotaExhausted();
-      return [];
+      return Array.from(byCode.values());
     }
     try {
       handleFirestoreError(error, OperationType.LIST, path);
     } catch {
-      return [];
+      return Array.from(byCode.values());
     }
   }
 }
 
 export async function backfillOwnerRencontreProfilesFromUsers(
-  ownerUser: User
+  ownerUser: User,
+  options?: { force?: boolean }
 ): Promise<HydratedRencontreEntry[]> {
   await auth.authStateReady();
   if (!isVerifiedOwnerUser(ownerUser) || !isLiveVerifiedOwnerSession(ownerUser)) {
@@ -2803,20 +2896,24 @@ export async function backfillOwnerRencontreProfilesFromUsers(
 
   const entriesByCode = new Map<string, HydratedRencontreEntry>();
   const hydrateCacheKey = `ondes_owner_rencontre_hydrate_at_v2_${ownerUser.uid}`;
-  try {
-    const lastAt = Number(localStorage.getItem(hydrateCacheKey) ?? 0);
-    if (Number.isFinite(lastAt) && Date.now() - lastAt < 6 * 3600_000) {
-      return [];
+  if (!options?.force) {
+    try {
+      const lastAt = Number(localStorage.getItem(hydrateCacheKey) ?? 0);
+      if (Number.isFinite(lastAt) && Date.now() - lastAt < 60_000) {
+        return [];
+      }
+    } catch {
+      // ignore storage restriction
     }
-  } catch {
-    // ignore storage restriction
   }
 
   try {
-    const existingSnap = await getDocs(
-      query(collection(db, 'rencontre_profiles'), limit(250))
+    const existingDocs = await fetchCollectionDocsPaginated(
+      'rencontre_profiles',
+      400,
+      25
     );
-    existingSnap.forEach((docSnap) => {
+    existingDocs.forEach((docSnap) => {
       const d = docSnap.data() as {
         ondesCode?: unknown;
         displayName?: unknown;
@@ -2873,8 +2970,8 @@ export async function backfillOwnerRencontreProfilesFromUsers(
   }
 
   try {
-    const usersSnap = await getDocs(query(collection(db, 'users'), limit(250)));
-    usersSnap.forEach((docSnap) => {
+    const userDocs = await fetchCollectionDocsPaginated('users', 400, 25);
+    userDocs.forEach((docSnap) => {
       const d = docSnap.data() as {
         ondesCode?: unknown;
         displayName?: unknown;

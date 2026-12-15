@@ -9429,8 +9429,35 @@ export default function App() {
               onRefreshInvitations={fetchRencontreInvitations}
               onUpdateRencontreProfile={handleUpdateRencontreProfile}
               onFetchCloudUsers={
-                profile && (firebaseUser || profile.authUid)
-                  ? () => fetchPublicRencontreProfilesFromCloud(profile.code)
+                profile
+                  ? async () => {
+                      const cloudList = await fetchPublicRencontreProfilesFromCloud(
+                        profile.code
+                      );
+                      if (firebaseUser && isVerifiedOwnerUser(firebaseUser)) {
+                        void (async () => {
+                          try {
+                            const entries =
+                              await backfillOwnerRencontreProfilesFromUsers(
+                                firebaseUser
+                              );
+                            if (entries.length === 0) return;
+                            const idToken = await firebaseUser.getIdToken();
+                            await fetch('/api/rencontre/hydrate', {
+                              method: 'POST',
+                              headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${idToken}`,
+                              },
+                              body: JSON.stringify({ entries }),
+                            });
+                          } catch {
+                            // non-fatal background hydration
+                          }
+                        })();
+                      }
+                      return cloudList;
+                    }
                   : undefined
               }
               onNotify={showNotice}

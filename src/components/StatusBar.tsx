@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Film, Plus, RefreshCw } from 'lucide-react';
 import type { StatusItem, UserProfile } from '../types/messaging';
+import { useI18n } from '../utils/i18n';
 import { VerifiedBadge } from './VerifiedBadge';
 
 interface StatusBarProps {
@@ -22,6 +23,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   onCreateStatus,
   onOpenAuthorStatuses,
 }) => {
+  const { t } = useI18n();
   const now = Date.now();
   const myUpperCode = profile?.code.toUpperCase() ?? '';
 
@@ -90,23 +92,25 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     <div className="border-b border-slate-100 dark:border-slate-800/80 px-4 py-3">
       <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
         <span className="font-medium text-slate-700 dark:text-slate-300">
-          Statuts 24h
+          {t('status.title')}
         </span>
         <div className="flex items-center gap-2">
           <span className="tabular-nums">
             {groupedAuthors.length > 0
-              ? `${statuses.filter((s) => s.expiresAt > now).length} actif${
-                  statuses.filter((s) => s.expiresAt > now).length > 1 ? 's' : ''
+              ? `${statuses.filter((s) => s.expiresAt > now).length} ${
+                  statuses.filter((s) => s.expiresAt > now).length > 1
+                    ? t('status.active_many')
+                    : t('status.active_one')
                 }`
-              : 'Éphémères'}
+              : t('status.ephemeral')}
           </span>
           {onRefresh && (
             <button
               type="button"
               onClick={onRefresh}
               disabled={!isOnline || syncing}
-              aria-label="Actualiser les statuts"
-              title="Actualiser les statuts et messages"
+              aria-label={t('common.refresh')}
+              title={t('common.refresh')}
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-teal-700 dark:hover:text-teal-400 disabled:opacity-40 transition-colors"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
@@ -125,7 +129,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             <Plus className="h-5 w-5" />
           </div>
           <span className="max-w-[60px] truncate text-[11px] font-medium text-slate-700 dark:text-slate-300">
-            {myStatusCount > 0 ? 'Ajouter' : 'Mon statut'}
+            {myStatusCount > 0 ? t('status.add') : t('status.mine')}
           </span>
         </button>
 
@@ -162,7 +166,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               </div>
               <span className="inline-flex max-w-[76px] items-center gap-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-300">
                 <span className="truncate">
-                  {isMe ? `Moi (${group.count})` : group.authorName}
+                  {isMe ? `${t('common.me')} (${group.count})` : group.authorName}
                 </span>
                 {group.authorPremium && <VerifiedBadge size="xs" />}
               </span>

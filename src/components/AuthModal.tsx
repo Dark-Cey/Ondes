@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Globe,
   KeyRound,
   Loader2,
   Mail,
@@ -18,6 +19,7 @@ import { getAdditionalUserInfo, signInWithPopup, type User } from 'firebase/auth
 import { auth, googleProvider } from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { OndesAuthUserPayload } from '../types/messaging';
+import { APP_LANGUAGES, useI18n } from '../utils/i18n';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthModalProps {
@@ -178,6 +180,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onOndesAuth,
   onClose,
 }) => {
+  const { lang, setLang, t } = useI18n();
   const [method, setMethod] = useState<'email' | 'phone'>('email');
   const [emailMode, setEmailMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
@@ -676,7 +679,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       <div
         role={fullPage ? 'main' : 'dialog'}
         aria-modal={fullPage ? undefined : 'true'}
-        aria-label="Connexion à Ondes"
+        aria-label={t('auth.login_title')}
         className={`w-full ${
           fullPage
             ? 'max-w-md lg:max-w-4xl lg:grid lg:grid-cols-12 lg:overflow-hidden rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-7 lg:p-0 shadow-xl my-auto'
@@ -698,20 +701,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </span>
               </div>
               <h2 className="font-display text-2xl font-bold leading-snug text-balance text-white">
-                Vos échanges directs, en ligne comme hors connexion.
+                {t('auth.hero_title')}
               </h2>
               <p className="text-sm leading-relaxed text-slate-300">
-                Retrouvez vos conversations, vos contacts OND et vos statuts 24h sur tous vos appareils dès votre connexion.
+                {t('auth.hero_desc')}
               </p>
             </div>
 
             <div className="space-y-3 border-t border-slate-800 pt-6 text-xs text-slate-300">
-              <p>Messagerie chiffrée et synchronisation multi-appareils</p>
+              <p>{t('auth.hero_p1')}</p>
               <p className="border-t border-slate-800/80 pt-3">
-                Mode hors ligne avec file d’attente, QR code et P2P local
+                {t('auth.hero_p2')}
               </p>
               <p className="border-t border-slate-800/80 pt-3">
-                Appels audio, vidéo et Sarcey Assistant intégré
+                {t('auth.hero_p3')}
               </p>
             </div>
           </div>
@@ -721,6 +724,38 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {!fullPage && (
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700 sm:hidden" />
           )}
+
+          {/* Language Switcher */}
+          <div className="mb-3.5 flex items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <Globe className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+              <span>{t('lang.label')}</span>
+            </div>
+            <div
+              role="group"
+              aria-label={t('lang.title')}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5"
+            >
+              {APP_LANGUAGES.map((opt) => {
+                const active = lang === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLang(opt.id)}
+                    aria-pressed={active}
+                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-teal-700 text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {opt.nativeLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -732,10 +767,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             />
             <div>
               <h1 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-                {fullPage ? 'Bienvenue sur Ondes' : 'Connexion à Ondes'}
+                {fullPage ? t('auth.welcome') : t('auth.login_title')}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Connectez-vous à votre compte pour accéder à vos messages et appels
+                {t('auth.subtitle')}
               </p>
             </div>
           </div>
@@ -743,7 +778,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Fermer"
+              aria-label={t('common.close')}
               className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             >
               <X className="h-5 w-5" />
@@ -755,7 +790,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
             <WifiOff className="h-4 w-4 shrink-0 mt-0.5" />
             <span>
-              Vous êtes actuellement hors ligne. Connectez-vous à internet pour accéder à votre compte Google, e-mail ou téléphone.
+              {t('auth.offline_notice')}
             </span>
           </div>
         )}
@@ -790,14 +825,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 />
               </svg>
             )}
-            <span>Continuer avec Google</span>
+            <span>{t('auth.continue_google')}</span>
           </button>
         </div>
 
         <div className="my-4 flex items-center gap-3">
           <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
           <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            ou choisir
+            {t('auth.or_choose')}
           </span>
           <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
         </div>
@@ -818,7 +853,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             }`}
           >
             <Mail className="h-3.5 w-3.5" />
-            <span>Par e-mail</span>
+            <span>{t('auth.by_email')}</span>
           </button>
           <button
             type="button"
@@ -834,7 +869,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             }`}
           >
             <Phone className="h-3.5 w-3.5" />
-            <span>Par téléphone</span>
+            <span>{t('auth.by_phone')}</span>
           </button>
         </div>
 
@@ -853,7 +888,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 }}
                 className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
               >
-                Retour
+                {t('common.back')}
               </button>
             </div>
 
@@ -972,7 +1007,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                Se connecter
+                {t('auth.signin_tab')}
               </button>
               <button
                 type="button"
@@ -988,7 +1023,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                Créer un compte
+                {t('auth.signup_tab')}
               </button>
             </div>
 
@@ -1017,7 +1052,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 autoComplete={
                   emailMode === 'signup' ? 'new-password' : 'current-password'
                 }
-                placeholder="Mot de passe (6+ caractères)"
+                placeholder={t('auth.password_placeholder')}
                 className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-3.5 pr-11 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
               />
               <button
@@ -1059,7 +1094,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     }}
                     className="shrink-0 text-[11px] font-medium text-teal-700 dark:text-teal-400 hover:underline"
                   >
-                    Modifier
+                    {t('common.edit')}
                   </button>
                 </div>
 
@@ -1104,7 +1139,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   onClick={handleOpenEmailReset}
                   className="text-xs text-slate-500 hover:text-teal-700 dark:text-slate-400 dark:hover:text-teal-400 disabled:opacity-50"
                 >
-                  Mot de passe oublié ?
+                  {t('auth.forgot_password')}
                 </button>
               </div>
             )}
@@ -1121,12 +1156,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               )}
               <span>
                 {emailMode === 'signin'
-                  ? 'Se connecter par e-mail'
+                  ? t('auth.signin_email_btn')
                   : !deliveryStatus.emailDeliveryReady
-                  ? 'Créer mon compte par e-mail'
+                  ? t('auth.signup_email_btn')
                   : emailCodeSent
-                  ? 'Valider et créer mon compte'
-                  : 'Recevoir le code de validation'}
+                  ? t('auth.validate_create')
+                  : t('auth.send_code')}
               </span>
             </button>
           </form>
@@ -1146,7 +1181,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                Se connecter
+                {t('auth.signin_tab')}
               </button>
               <button
                 type="button"
@@ -1162,7 +1197,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                Créer un compte
+                {t('auth.signup_tab')}
               </button>
             </div>
 
@@ -1237,7 +1272,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 autoComplete={
                   phoneMode === 'signup' ? 'new-password' : 'current-password'
                 }
-                placeholder="Mot de passe (6+ caractères)"
+                placeholder={t('auth.password_placeholder')}
                 className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-3.5 pr-11 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
               />
               <button
@@ -1279,7 +1314,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     }}
                     className="shrink-0 text-[11px] font-medium text-teal-700 dark:text-teal-400 hover:underline"
                   >
-                    Modifier
+                    {t('common.edit')}
                   </button>
                 </div>
 
@@ -1327,7 +1362,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   }}
                   className="text-xs text-slate-500 hover:text-teal-700 dark:text-slate-400 dark:hover:text-teal-400 disabled:opacity-50"
                 >
-                  Mot de passe oublié ?
+                  {t('auth.forgot_password')}
                 </button>
               </div>
             )}
@@ -1344,12 +1379,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               )}
               <span>
                 {phoneMode === 'signin'
-                  ? 'Se connecter par téléphone'
+                  ? t('auth.signin_phone_btn')
                   : !deliveryStatus.smsDeliveryReady
-                  ? 'Créer mon compte avec ce numéro'
+                  ? t('auth.signup_phone_btn')
                   : phoneCodeSent
-                  ? 'Valider et créer mon compte'
-                  : 'Recevoir le code par SMS'}
+                  ? t('auth.validate_create')
+                  : t('auth.send_code')}
               </span>
             </button>
           </form>

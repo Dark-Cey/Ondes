@@ -164,6 +164,7 @@ import {
   type NotificationPermissionState,
 } from './utils/notifications';
 import { getAppThemeMeta, isAppThemeId } from './utils/themes';
+import { useI18n } from './utils/i18n';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { MessageBubble } from './components/MessageBubble';
@@ -457,6 +458,7 @@ function makeUniqueContactName(
 }
 
 export default function App() {
+  const { locale, t } = useI18n();
   const {
     isOnline,
     simulatedOffline,
@@ -8624,7 +8626,7 @@ export default function App() {
                 : ''
             }`}
           >
-            Discussions
+            {t('nav.chats')}
           </button>
           <button
             type="button"
@@ -8635,7 +8637,7 @@ export default function App() {
                 : ''
             }`}
           >
-            <span>Appels</span>
+            <span>{t('nav.calls')}</span>
             {unseenMissedCallsCount > 0 && (
               <span className="inline-flex min-w-[18px] h-[18px] items-center justify-center rounded-md bg-rose-600 px-1 text-[10px] font-bold text-white tabular-nums">
                 {unseenMissedCallsCount}
@@ -8651,7 +8653,7 @@ export default function App() {
                 : ''
             }`}
           >
-            <span>Rencontre</span>
+            <span>{t('nav.rencontre')}</span>
             {incomingInvitations.length > 0 && (
               <span className="inline-flex min-w-[18px] h-[18px] items-center justify-center rounded-md bg-rose-600 px-1 text-[10px] font-bold text-white tabular-nums">
                 {incomingInvitations.length}
@@ -8667,7 +8669,7 @@ export default function App() {
                 : ''
             }`}
           >
-            Répertoire ({directoryContacts.length})
+            {t('nav.directory')} ({directoryContacts.length})
           </button>
           <button
             type="button"
@@ -8678,7 +8680,7 @@ export default function App() {
                 : ''
             }`}
           >
-            Shorts
+            {t('nav.shorts')}
           </button>
           <button
             type="button"
@@ -8689,7 +8691,8 @@ export default function App() {
                 : ''
             }`}
           >
-            File<span className="hidden xl:inline"> d’attente</span> ({pendingMessages.length})
+            <span className="xl:hidden">{t('nav.outbox')}</span>
+            <span className="hidden xl:inline">{t('nav.outbox_full')}</span> ({pendingMessages.length})
           </button>
         </nav>
 
@@ -8703,13 +8706,13 @@ export default function App() {
               }}
               aria-label={
                 ownerTotalUsers !== null
-                  ? `${ownerTotalUsers} utilisateurs sur Ondes`
-                  : 'Espace propriétaire Ondes'
+                  ? `${ownerTotalUsers} ${t('header.on_ondes')}`
+                  : t('header.registered')
               }
               title={
                 ownerTotalUsers !== null
-                  ? `${ownerTotalUsers} utilisateurs sont sur Ondes`
-                  : 'Nombre d’utilisateurs inscrits sur Ondes'
+                  ? `${ownerTotalUsers} ${t('header.on_ondes')}`
+                  : t('header.registered')
               }
               className="inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-1.5 rounded-xl border border-teal-200 dark:border-teal-800 sm:border-teal-200/70 dark:sm:border-teal-800/60 bg-teal-50/70 dark:bg-teal-950/40 px-2.5 sm:px-3 py-2 sm:py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors whitespace-nowrap shrink-0 tabular-nums"
             >
@@ -8718,7 +8721,7 @@ export default function App() {
                 {ownerTotalUsers !== null ? ownerTotalUsers : '·'}
               </span>
               <span className="hidden sm:inline">
-                {ownerTotalUsers !== null ? `${ownerTotalUsers} sur Ondes` : 'Inscrits'}
+                {ownerTotalUsers !== null ? `${ownerTotalUsers} ${t('header.on_ondes')}` : t('header.registered')}
               </span>
             </button>
           )}
@@ -8726,8 +8729,8 @@ export default function App() {
             type="button"
             onClick={handleManualRefresh}
             disabled={syncing}
-            aria-label="Actualiser"
-            title="Actualiser les statuts, messages et contacts"
+            aria-label={t('common.refresh')}
+            title={t('common.refresh')}
             className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-0 lg:h-10 lg:w-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 lg:border-transparent bg-white dark:bg-slate-900 lg:bg-transparent dark:lg:bg-transparent sm:px-3 lg:px-0 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <RefreshCw
@@ -8736,14 +8739,14 @@ export default function App() {
               }`}
             />
             <span className="hidden sm:inline lg:hidden">
-              {syncing ? 'Synchro…' : 'Actualiser'}
+              {syncing ? t('common.syncing') : t('common.refresh')}
             </span>
           </button>
           <button
             type="button"
             onClick={() => setShowProfileModal(true)}
-            aria-label="Mon profil et réglages"
-            title="Mon profil, thèmes et paramètres"
+            aria-label={t('header.profile_title')}
+            title={t('header.profile_title')}
             className="hidden lg:inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
           >
             <User className="h-4 w-4" />
@@ -8751,18 +8754,18 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShowScanner(true)}
-            aria-label="Scanner un QR code"
+            aria-label={t('header.scan_qr')}
             className="inline-flex min-h-[44px] sm:min-h-[40px] items-center gap-1.5 sm:gap-2 rounded-xl bg-teal-700 px-3 sm:px-3.5 py-2 text-xs font-medium text-white shadow-xs shadow-teal-900/15 hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
           >
             <QrCode className="h-4 w-4 shrink-0" />
-            <span className="sm:hidden">QR</span>
-            <span className="hidden sm:inline">Scanner QR</span>
+            <span className="sm:hidden">{t('header.qr_short')}</span>
+            <span className="hidden sm:inline">{t('header.scan_qr')}</span>
           </button>
           <button
             type="button"
             onClick={() => setShowProfileModal(true)}
-            aria-label="Mon profil et réglages"
-            title="Mon profil, thèmes et paramètres"
+            aria-label={t('header.profile_title')}
+            title={t('header.profile_title')}
             className="lg:hidden inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
           >
             <User className="h-4 w-4" />
@@ -8809,11 +8812,11 @@ export default function App() {
             <User className="h-4 w-4 text-indigo-700 dark:text-indigo-400 shrink-0" />
             <p className="min-w-0 text-xs leading-snug">
               <span className="font-semibold">
-                Pense à changer ton nom d’utilisateur !
+                {t('banner.username_reminder')}
               </span>
               <span className="hidden sm:inline text-slate-600 dark:text-slate-300">
                 {' '}
-                Nom actuel : {profile.name} · Rappel mensuel
+                · {profile.name}
               </span>
             </p>
           </div>
@@ -8827,15 +8830,15 @@ export default function App() {
               }}
               className="inline-flex min-h-[34px] items-center rounded-lg bg-indigo-700 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-800 transition-colors whitespace-nowrap"
             >
-              Changer
+              {t('common.change')}
             </button>
             <button
               type="button"
               onClick={() => setShowMonthlyUsernameAlert(false)}
-              aria-label="Fermer le rappel mensuel"
+              aria-label={t('common.later')}
               className="inline-flex min-h-[34px] items-center rounded-lg px-2 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-indigo-100/70 dark:hover:bg-indigo-900/50 transition-colors whitespace-nowrap"
             >
-              Plus tard
+              {t('common.later')}
             </button>
           </div>
         </div>
@@ -8848,16 +8851,16 @@ export default function App() {
         !notifPromptDismissed && (
           <div
             role="region"
-            aria-label="Activer les notifications"
+            aria-label={t('banner.enable_notif_title')}
             className="flex items-center justify-between gap-2.5 border-b border-teal-200/80 dark:border-teal-800/60 bg-teal-50/90 dark:bg-teal-950/45 px-3.5 sm:px-6 py-2 text-slate-800 dark:text-slate-100 shrink-0"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <Bell className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
               <p className="min-w-0 text-xs leading-snug">
-                <span className="font-semibold">Activer les notifications ?</span>
+                <span className="font-semibold">{t('banner.enable_notif_title')}</span>
                 <span className="hidden sm:inline text-slate-600 dark:text-slate-300">
                   {' '}
-                  Recevez vos messages, appels et annonces importantes même lorsque l’app est fermée.
+                  {t('banner.enable_notif_desc')}
                 </span>
               </p>
             </div>
@@ -8867,15 +8870,15 @@ export default function App() {
                 onClick={handleToggleNotifications}
                 className="inline-flex min-h-[34px] items-center rounded-lg bg-teal-700 px-3 py-1 text-xs font-medium text-white hover:bg-teal-800 transition-colors whitespace-nowrap"
               >
-                Activer
+                {t('common.enable')}
               </button>
               <button
                 type="button"
                 onClick={handleDismissNotifPrompt}
-                aria-label="Plus tard"
+                aria-label={t('common.later')}
                 className="inline-flex min-h-[34px] items-center rounded-lg px-2 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-teal-100/70 dark:hover:bg-teal-900/50 transition-colors whitespace-nowrap"
               >
-                Plus tard
+                {t('common.later')}
               </button>
             </div>
           </div>
@@ -8889,7 +8892,7 @@ export default function App() {
           <div className="flex items-center gap-2 min-w-0">
             <WifiOff className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
             <span className="truncate font-medium">
-              Mode hors ligne actif — Messagerie en file, QR et P2P local disponibles
+              {t('banner.offline')}
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -8899,7 +8902,7 @@ export default function App() {
                 onClick={() => setActiveTab('outbox')}
                 className="rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/40 whitespace-nowrap"
               >
-                File ({pendingMessages.length})
+                {t('nav.outbox')} ({pendingMessages.length})
               </button>
             )}
             {simulatedOffline && (
@@ -8908,7 +8911,7 @@ export default function App() {
                 onClick={() => setSimulatedOffline(false)}
                 className="rounded-lg bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800 whitespace-nowrap"
               >
-                Quitter avion
+                {t('banner.leave_airplane')}
               </button>
             )}
           </div>
@@ -8964,7 +8967,7 @@ export default function App() {
                         <WifiOff className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
                       )}
                       <span className={isOnline ? '' : 'text-amber-700 dark:text-amber-400 font-medium'}>
-                        {isOnline ? 'En ligne' : 'Hors ligne'}
+                        {isOnline ? t('common.online') : t('common.offline')}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono text-teal-700 dark:text-teal-400 truncate">
@@ -8974,7 +8977,7 @@ export default function App() {
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="text-emerald-700 dark:text-emerald-400 font-medium shrink-0">
-                            Éco
+                            {t('sidebar.eco')}
                           </span>
                         </>
                       )}
@@ -8988,7 +8991,7 @@ export default function App() {
                   ) : (
                     <WifiOff className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                   )}
-                  <span>{isOnline ? 'Réseau prêt' : 'Hors ligne'}</span>
+                  <span>{isOnline ? t('sidebar.network_ready') : t('common.offline')}</span>
                 </div>
               )}
 
@@ -8996,12 +8999,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('calls')}
-                  aria-label="Journal d’appels"
-                  title="Appels manqués, reçus et émis"
+                  aria-label={t('calls.title')}
+                  title={t('calls.title')}
                   className="lg:hidden relative inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <Phone className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
-                  <span>Appels</span>
+                  <span>{t('nav.calls')}</span>
                   {unseenMissedCallsCount > 0 && (
                     <span className="inline-flex min-w-[16px] h-[16px] items-center justify-center rounded-md bg-rose-600 px-1 text-[9px] font-bold text-white tabular-nums">
                       {unseenMissedCallsCount}
@@ -9012,12 +9015,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleToggleNotifications}
-                  aria-label="Notifications d'accusés de réception et d'appels"
+                  aria-label={t('profile.notifications')}
                   title={
                     (profile?.notificationsEnabled ?? true) &&
                     notificationPermission === 'granted'
-                      ? 'Notifications activées'
-                      : 'Activer les notifications'
+                      ? t('common.enabled')
+                      : t('common.enable')
                   }
                   className={`hidden lg:flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
                     (profile?.notificationsEnabled ?? true) &&
@@ -9075,7 +9078,7 @@ export default function App() {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Rechercher une discussion…"
+                placeholder={t('sidebar.search_placeholder')}
                 className="w-full min-h-[44px] rounded-xl border border-transparent bg-slate-100/80 dark:bg-slate-800/70 pl-10 pr-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"
               />
             </div>
@@ -9098,8 +9101,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => setContactModalData({ open: true, editing: null })}
-              aria-label="Nouveau contact"
-              title="Ajouter un contact"
+              aria-label={t('main.add_contact')}
+              title={t('main.add_contact')}
               className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-teal-600 hover:text-teal-700 dark:hover:text-teal-400 transition-colors shrink-0"
             >
               <Plus className="h-5 w-5" />
@@ -9122,7 +9125,7 @@ export default function App() {
             {filteredContacts.length === 0 ? (
               searchQuery.trim() ? (
                 <div className="px-6 py-10 text-center text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Aucune discussion ne correspond à « {searchQuery.trim()} ».
+                  {t('sidebar.no_match', { query: searchQuery.trim() })}
                 </div>
               ) : (
                 <div className="m-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-5 text-center space-y-3.5">
@@ -9131,10 +9134,10 @@ export default function App() {
                   </div>
                   <div className="space-y-1">
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Démarrez votre première discussion
+                      {t('sidebar.empty_title')}
                     </p>
                     <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      Ajoutez un proche avec son code OND ou scannez directement son QR code.
+                      {t('sidebar.empty_desc')}
                     </p>
                   </div>
                   <div className="grid grid-cols-2 gap-2 pt-1">
@@ -9146,7 +9149,7 @@ export default function App() {
                       className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 text-xs font-semibold text-white hover:bg-teal-800 transition-colors"
                     >
                       <UserPlus className="h-3.5 w-3.5 shrink-0" />
-                      <span>Ajouter</span>
+                      <span>{t('sidebar.add')}</span>
                     </button>
                     <button
                       type="button"
@@ -9154,7 +9157,7 @@ export default function App() {
                       className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                     >
                       <QrCode className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
-                      <span>Scanner QR</span>
+                      <span>{t('header.scan_qr')}</span>
                     </button>
                   </div>
                 </div>
@@ -9181,11 +9184,11 @@ export default function App() {
 
                 const previewText = lastMsg
                   ? lastMsg.deletedForEveryone
-                    ? 'Message supprimé'
+                    ? t('sidebar.deleted_msg')
                     : lastMsg.lockedCipher
-                    ? 'Message chiffré'
+                    ? t('sidebar.encrypted_msg')
                     : lastMsg.poll
-                    ? `📊 Sondage : ${lastMsg.poll.question}`
+                    ? `📊 ${lastMsg.poll.question}`
                     : lastMsg.text ||
                       (lastMsg.attachmentType === 'image'
                         ? 'Image'
@@ -9195,7 +9198,7 @@ export default function App() {
                         ? `Fichier : ${lastMsg.attachmentName ?? 'document'}`
                         : 'Mémo vocal')
                   : contact.isGroup
-                  ? `Groupe · ${contact.members?.length ?? 0} membres`
+                  ? `${contact.members?.length ?? 0} ${t('common.members')}`
                   : contact.note || contact.code;
 
                 const contactUpper = (contact.groupCode || contact.code).toUpperCase();
@@ -9238,7 +9241,7 @@ export default function App() {
                       </div>
                       {contactPresence?.isOnline && (
                         <span
-                          aria-label="En ligne"
+                          aria-label={t('common.online')}
                           className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white dark:border-slate-900 bg-emerald-500"
                         />
                       )}
@@ -9253,15 +9256,17 @@ export default function App() {
                           {contact.passphrase && (
                             <Lock
                               className="h-3 w-3 text-teal-700 dark:text-teal-400 shrink-0"
-                              aria-label="Discussion chiffrée"
+                              aria-label={t('common.encrypted')}
                             />
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 text-[11px] tabular-nums shrink-0">
                           {contact.unreadCount > 0 && (
                             <span className="font-semibold text-teal-700 dark:text-teal-400">
-                              {contact.unreadCount} nouveau
-                              {contact.unreadCount > 1 ? 'x' : ''}
+                              {contact.unreadCount}{' '}
+                              {contact.unreadCount > 1
+                                ? t('sidebar.new_plural')
+                                : t('sidebar.new_singular')}
                             </span>
                           )}
                           {contact.unreadCount > 0 && lastMsg && (
@@ -9271,7 +9276,7 @@ export default function App() {
                           )}
                           {lastMsg && (
                             <span className="text-slate-400">
-                              {new Intl.DateTimeFormat('fr-FR', {
+                              {new Intl.DateTimeFormat(locale, {
                                 hour: '2-digit',
                                 minute: '2-digit',
                               }).format(new Date(lastMsg.createdAt))}
@@ -9281,12 +9286,12 @@ export default function App() {
                       </div>
                       {isContactTyping ? (
                         <p className="mt-1 truncate text-xs font-medium text-teal-700 dark:text-teal-400">
-                          En train d’écrire…
+                          {t('sidebar.typing')}
                         </p>
                       ) : savedDraft ? (
                         <p className="mt-1 truncate text-xs text-slate-600 dark:text-slate-300">
                           <span className="font-semibold text-rose-600 dark:text-rose-400">
-                            Brouillon :{' '}
+                            {t('sidebar.draft')}{' '}
                           </span>
                           {savedDraft}
                         </p>
@@ -9294,7 +9299,7 @@ export default function App() {
                         <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
                           {queuedCount > 0 && (
                             <span className="font-medium text-amber-700 dark:text-amber-400">
-                              {queuedCount} en attente ·{' '}
+                              {queuedCount} {t('sidebar.queued')} ·{' '}
                             </span>
                           )}
                           {previewText}
@@ -9469,7 +9474,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMobileView('list')}
-                    aria-label="Retour aux discussions"
+                    aria-label={t('thread.back_chats')}
                     className="lg:hidden flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                   >
                     <ArrowLeft className="h-5 w-5" />
@@ -9501,7 +9506,7 @@ export default function App() {
                       peerPresenceByCode[selectedContact.code.toUpperCase()]
                         ?.isOnline && (
                         <span
-                          aria-label="En ligne"
+                          aria-label={t('common.online')}
                           className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white dark:border-slate-900 bg-emerald-500"
                         />
                       )}
@@ -9529,8 +9534,8 @@ export default function App() {
                         return (
                           <p className="truncate text-xs font-medium text-teal-700 dark:text-teal-400">
                             {selectedContact.isGroup && typingInfo?.fromName
-                              ? `${typingInfo.fromName} écrit…`
-                              : 'En train d’écrire…'}
+                              ? `${typingInfo.fromName} ${t('thread.writing')}`
+                              : t('sidebar.typing')}
                           </p>
                         );
                       }
@@ -9539,7 +9544,7 @@ export default function App() {
                         <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                           {presence?.isOnline ? (
                             <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                              En ligne ·{' '}
+                              {t('common.online')} ·{' '}
                             </span>
                           ) : presence?.lastSeenAt ? (
                             <span>
@@ -9548,18 +9553,18 @@ export default function App() {
                           ) : null}
                           <span className="font-mono">{selectedContact.code}</span>
                           {selectedContact.isGroup && (
-                            <> · {selectedContact.members?.length ?? 0} membres</>
+                            <> · {selectedContact.members?.length ?? 0} {t('common.members')}</>
                           )}
                           {selectedContact.passphrase && (
                             <span className="text-teal-700 dark:text-teal-400">
                               {' '}
-                              · Chiffré
+                              · {t('common.encrypted')}
                             </span>
                           )}
                           {isSelectedPeerConnected && (
                             <span className="text-teal-700 dark:text-teal-400 font-medium">
                               {' '}
-                              · P2P actif
+                              · {t('thread.p2p_active')}
                             </span>
                           )}
                         </p>
@@ -9633,7 +9638,7 @@ export default function App() {
                       }`}
                     >
                       <Radio className="h-3.5 w-3.5" />
-                      <span>P2P local</span>
+                      <span>{t('thread.p2p_local')}</span>
                     </button>
                   )}
                   <button
@@ -9838,7 +9843,7 @@ export default function App() {
                           handleJumpToSearchMatch(e.shiftKey ? -1 : 1);
                         }
                       }}
-                      placeholder="Rechercher un mot ou message…"
+                      placeholder={t('thread.search_placeholder')}
                       className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-9 pr-3 text-xs text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
                     />
                   </div>
@@ -9846,7 +9851,7 @@ export default function App() {
                     <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
                       {threadSearchMatches.length > 0
                         ? `${activeSearchMatchIdx + 1} / ${threadSearchMatches.length}`
-                        : '0 résultat'}
+                        : t('thread.no_results')}
                     </span>
                   )}
                   <button
@@ -9873,7 +9878,7 @@ export default function App() {
                       setShowThreadSearch(false);
                       setThreadSearchQuery('');
                     }}
-                    aria-label="Fermer la recherche"
+                    aria-label={t('common.close')}
                     className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
                     <X className="h-4 w-4" />
@@ -9892,16 +9897,16 @@ export default function App() {
                     <Pin className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
                     <div className="min-w-0">
                       <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                        Message épinglé ·{' '}
+                        {t('thread.pinned_msg')} ·{' '}
                         {pinnedThreadMessage.direction === 'outgoing'
                           ? profile?.name
                           : pinnedThreadMessage.senderName || selectedContact.name}
                       </p>
                       <p className="truncate text-xs text-slate-700 dark:text-slate-200">
                         {pinnedThreadMessage.lockedCipher
-                          ? 'Message chiffré'
+                          ? t('sidebar.encrypted_msg')
                           : pinnedThreadMessage.poll
-                          ? `📊 Sondage : ${pinnedThreadMessage.poll.question}`
+                          ? `📊 ${pinnedThreadMessage.poll.question}`
                           : pinnedThreadMessage.text ||
                             pinnedThreadMessage.attachmentName ||
                             'Pièce jointe'}
@@ -9911,8 +9916,8 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => void handleTogglePinMessage(pinnedThreadMessage)}
-                    aria-label="Désépingler le message"
-                    title="Désépingler"
+                    aria-label={t('thread.unpin')}
+                    title={t('thread.unpin')}
                     className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/50 shrink-0"
                   >
                     <PinOff className="h-3.5 w-3.5" />
@@ -9931,10 +9936,10 @@ export default function App() {
                     {threadMessages.length === 0 ? (
                       <div className="mx-auto max-w-md rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-6 sm:p-8 text-center shadow-xs my-8">
                         <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                          Aucun message avec {selectedContact.name}
+                          {t('thread.no_messages', { name: selectedContact.name })}
                         </p>
                         <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                          Écrivez un message, dessinez un croquis, joignez un fichier ou enregistrez un vocal ci-dessous.
+                          {t('thread.no_messages_hint')}
                         </p>
                       </div>
                     ) : (
@@ -9966,11 +9971,11 @@ export default function App() {
                             (todayMidnight - msgMidnight) / (1000 * 60 * 60 * 24)
                           );
                           if (diffDays === 0) {
-                            dayLabel = 'Aujourd’hui';
+                            dayLabel = t('common.today');
                           } else if (diffDays === 1) {
-                            dayLabel = 'Hier';
+                            dayLabel = t('common.yesterday');
                           } else {
-                            const formatted = new Intl.DateTimeFormat('fr-FR', {
+                            const formatted = new Intl.DateTimeFormat(locale, {
                               weekday: 'long',
                               day: 'numeric',
                               month: 'long',
@@ -10040,7 +10045,7 @@ export default function App() {
                     className="absolute bottom-4 right-4 sm:right-6 z-20 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3.5 py-2 text-xs font-semibold text-teal-700 dark:text-teal-300 shadow-lg hover:bg-teal-50 dark:hover:bg-slate-800 transition-all active:scale-95"
                   >
                     <ArrowDown className="h-4 w-4 shrink-0" />
-                    <span className="hidden sm:inline">Bas</span>
+                    <span className="hidden sm:inline">{t('thread.bottom')}</span>
                     {unreadBelowCount > 0 && (
                       <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-teal-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
                         {unreadBelowCount > 99 ? '99+' : unreadBelowCount}
@@ -10059,7 +10064,7 @@ export default function App() {
                         <Pencil className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
                         <div className="min-w-0">
                           <span className="font-semibold text-teal-900 dark:text-teal-200">
-                            Modifier le message
+                            {t('composer.edit_msg')}
                           </span>
                           <p className="truncate text-slate-600 dark:text-slate-400">
                             {editingMessage.text}
@@ -10069,7 +10074,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleCancelEditMessage}
-                        aria-label="Annuler la modification"
+                        aria-label={t('common.cancel')}
                         className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 shrink-0"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -10083,10 +10088,12 @@ export default function App() {
                         <CornerUpLeft className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
                         <div className="min-w-0">
                           <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            Réponse à{' '}
-                            {replyingTo.direction === 'outgoing'
-                              ? profile?.name
-                              : selectedContact.name}
+                            {t('composer.reply_to', {
+                              name:
+                                replyingTo.direction === 'outgoing'
+                                  ? profile?.name ?? ''
+                                  : selectedContact.name,
+                            })}
                           </span>
                           <p className="truncate text-slate-500 dark:text-slate-400">
                             {replyingTo.text ||
@@ -10099,7 +10106,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setReplyingTo(null)}
-                        aria-label="Annuler la réponse"
+                        aria-label={t('common.cancel')}
                         className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 shrink-0"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -10113,12 +10120,14 @@ export default function App() {
                         {composerMode === 'secret' ? (
                           <>
                             <EyeOff className="h-3.5 w-3.5" />
-                            Mode Secret actif : message flouté jusqu’au clic
+                            {t('composer.secret_active')}
                           </>
                         ) : (
                           <>
                             <Flame className="h-3.5 w-3.5" />
-                            Mode Éphémère ({formatEphemeralDurationLabel(ephemeralDurationSec)}) : suppression automatique
+                            {t('composer.ephemeral_active', {
+                              duration: formatEphemeralDurationLabel(ephemeralDurationSec),
+                            })}
                           </>
                         )}
                       </span>
@@ -10150,7 +10159,7 @@ export default function App() {
                           onClick={() => setComposerMode('normal')}
                           className="ml-1 text-[11px] font-semibold hover:underline"
                         >
-                          Désactiver
+                          {t('composer.disable')}
                         </button>
                       </div>
                     </div>
@@ -10221,7 +10230,7 @@ export default function App() {
                           />
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">
-                              Effet vocal :
+                              {t('composer.voice_effect')}
                             </span>
                             {VOICE_EFFECTS.map((eff) => {
                               const active =
@@ -10327,10 +10336,10 @@ export default function App() {
                         }}
                         placeholder={
                           editingMessage
-                            ? 'Modifier le texte du message…'
+                            ? t('composer.placeholder_edit')
                             : isOnline
-                            ? `Message à ${selectedContact.name}…`
-                            : `Écrire hors ligne à ${selectedContact.name}…`
+                            ? t('composer.placeholder_online', { name: selectedContact.name })
+                            : t('composer.placeholder_offline', { name: selectedContact.name })
                         }
                         className="min-h-[44px] max-h-32 flex-1 resize-none bg-transparent pl-3.5 sm:pl-4 pr-1 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
                       />
@@ -10427,10 +10436,10 @@ export default function App() {
                           )}
                           <span>
                             {editingMessage
-                              ? 'Enregistrer'
+                              ? t('common.save')
                               : isOnline || isSelectedPeerConnected
-                              ? 'Envoyer'
-                              : 'Mettre en file'}
+                              ? t('common.send')
+                              : t('composer.queue_send')}
                           </span>
                         </button>
                       </div>
@@ -10445,19 +10454,19 @@ export default function App() {
                 <MessageSquare className="h-6 w-6 text-teal-700 dark:text-teal-400" />
               </div>
               <p className="mt-4 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                Démarrez une discussion Ondes
+                {t('main.start_title')}
               </p>
               <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 {profile?.code ? (
                   <>
-                    Votre identifiant :{' '}
+                    {t('main.your_id')}{' '}
                     <span className="font-mono font-semibold text-teal-700 dark:text-teal-400">
                       {profile.code}
                     </span>{' '}
-                    · Échanges chiffrés, synchronisés et utilisables hors ligne.
+                    · {t('main.id_features')}
                   </>
                 ) : (
-                  'Vos conversations et statuts 24h sont synchronisés automatiquement et accessibles hors ligne.'
+                  t('main.fallback_features')
                 )}
               </p>
               {directoryContacts.length > 0 && (
@@ -10484,7 +10493,7 @@ export default function App() {
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 transition-colors"
                 >
                   <UserPlus className="h-4 w-4" />
-                  Ajouter un proche
+                  {t('main.add_contact')}
                 </button>
                 <button
                   type="button"
@@ -10492,7 +10501,7 @@ export default function App() {
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                 >
                   <QrCode className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                  Scanner QR
+                  {t('header.scan_qr')}
                 </button>
               </div>
             </div>
@@ -10513,8 +10522,8 @@ export default function App() {
           >
             <button
               type="button"
-              aria-label="Discussions"
-              title="Discussions"
+              aria-label={t('nav.chats')}
+              title={t('nav.chats')}
               onClick={() => {
                 setActiveTab('chats');
                 setMobileView('list');
@@ -10530,13 +10539,13 @@ export default function App() {
               )}
               <MessageSquare className="h-[19px] w-[19px] shrink-0" strokeWidth={2.2} />
               <span className="max-w-full truncate text-[10px] leading-none tracking-tight">
-                Discussion
+                {t('nav.chats_short')}
               </span>
             </button>
             <button
               type="button"
-              aria-label="Rencontre"
-              title="Rencontre"
+              aria-label={t('nav.rencontre')}
+              title={t('nav.rencontre')}
               onClick={() => setActiveTab('rencontre')}
               className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-0.5 transition-colors ${
                 activeTab === 'rencontre'
@@ -10556,13 +10565,13 @@ export default function App() {
                 )}
               </div>
               <span className="max-w-full truncate text-[10px] leading-none tracking-tight">
-                Rencontre
+                {t('nav.rencontre')}
               </span>
             </button>
             <button
               type="button"
-              aria-label="Répertoire"
-              title="Répertoire"
+              aria-label={t('nav.directory')}
+              title={t('nav.directory')}
               onClick={() => setActiveTab('directory')}
               className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-0.5 transition-colors ${
                 activeTab === 'directory'
@@ -10575,13 +10584,13 @@ export default function App() {
               )}
               <BookUser className="h-[19px] w-[19px] shrink-0" strokeWidth={2.2} />
               <span className="max-w-full truncate text-[10px] leading-none tracking-tight">
-                Répertoire
+                {t('nav.directory')}
               </span>
             </button>
             <button
               type="button"
-              aria-label="Shorts"
-              title="Shorts"
+              aria-label={t('nav.shorts')}
+              title={t('nav.shorts')}
               onClick={() => setActiveTab('shorts')}
               className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-0.5 transition-colors ${
                 activeTab === 'shorts'
@@ -10594,14 +10603,14 @@ export default function App() {
               )}
               <Film className="h-[19px] w-[19px] shrink-0" strokeWidth={2.2} />
               <span className="max-w-full truncate text-[10px] leading-none tracking-tight">
-                Shorts
+                {t('nav.shorts')}
               </span>
             </button>
             {showOutboxTab && (
               <button
                 type="button"
-                aria-label={`File d’attente (${pendingMessages.length})`}
-                title="File d’attente"
+                aria-label={`${t('nav.outbox_full')} (${pendingMessages.length})`}
+                title={t('nav.outbox_full')}
                 onClick={() => setActiveTab('outbox')}
                 className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-0.5 transition-colors ${
                   activeTab === 'outbox'
@@ -10621,7 +10630,7 @@ export default function App() {
                   )}
                 </div>
                 <span className="max-w-full truncate text-[10px] leading-none tracking-tight">
-                  File
+                  {t('nav.outbox')}
                 </span>
               </button>
             )}

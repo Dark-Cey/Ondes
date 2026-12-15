@@ -8,6 +8,7 @@ import {
   VideoOff,
 } from 'lucide-react';
 import type { CallMediaKind } from '../types/messaging';
+import { useI18n } from '../utils/i18n';
 import { VerifiedBadge } from './VerifiedBadge';
 
 export interface ActiveCallSession {
@@ -54,6 +55,7 @@ export const CallModal: React.FC<CallModalProps> = ({
   onToggleMic,
   onToggleCamera,
 }) => {
+  const { t } = useI18n();
   const [elapsedSec, setElapsedSec] = useState(0);
   const [ringElapsedSec, setRingElapsedSec] = useState(0);
 
@@ -106,14 +108,14 @@ export const CallModal: React.FC<CallModalProps> = ({
     if (call.status === 'ringing') {
       if (call.direction === 'incoming') {
         return call.mediaKind === 'video'
-          ? 'Appel vidéo entrant…'
-          : 'Appel audio entrant…';
+          ? t('callmodal.incoming_video')
+          : t('callmodal.incoming_audio');
       }
-      return `Appel en cours… (${formatDuration(ringElapsedSec)} / 01:00)`;
+      return `${t('callmodal.ringing')} (${formatDuration(ringElapsedSec)} / 01:00)`;
     }
-    if (call.status === 'connecting') return 'Connexion en cours…';
+    if (call.status === 'connecting') return t('callmodal.connecting');
     if (call.status === 'connected') return formatDuration(elapsedSec);
-    return 'Appel terminé';
+    return t('callmodal.ended');
   })();
 
   const isEndedNoAnswer =
@@ -158,7 +160,10 @@ export const CallModal: React.FC<CallModalProps> = ({
                 isEndedNoAnswer ? 'font-semibold text-rose-300' : 'text-slate-300'
               }`}
             >
-              {call.mediaKind === 'video' ? 'Appel vidéo' : 'Appel vocal'} · {statusText}
+              {call.mediaKind === 'video'
+                ? t('callmodal.video_call')
+                : t('callmodal.audio_call')}{' '}
+              · {statusText}
             </p>
           </div>
           <span className="font-mono text-xs text-slate-300 shrink-0">
@@ -208,11 +213,11 @@ export const CallModal: React.FC<CallModalProps> = ({
               <button
                 type="button"
                 onClick={onHangup}
-                aria-label="Fermer l’écran d’appel"
+                aria-label={t('common.close')}
                 className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-slate-800 hover:bg-slate-700 border border-white/15 px-6 text-sm font-semibold text-white shadow-lg transition-colors"
               >
                 <PhoneOff className="h-4 w-4 text-rose-400" />
-                <span>Fermer</span>
+                <span>{t('common.close')}</span>
               </button>
             </div>
           ) : call.direction === 'incoming' && call.status === 'ringing' ? (
@@ -279,7 +284,7 @@ export const CallModal: React.FC<CallModalProps> = ({
               <button
                 type="button"
                 onClick={onHangup}
-                aria-label="Raccrocher"
+                aria-label={t('callmodal.hangup')}
                 className="flex h-14 w-16 items-center justify-center rounded-full bg-rose-600 text-white shadow-lg hover:bg-rose-700 transition-colors"
               >
                 <PhoneOff className="h-5 w-5" />

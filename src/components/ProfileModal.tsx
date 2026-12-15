@@ -12,6 +12,7 @@ import {
   Compass,
   Copy,
   Crown,
+  Globe,
   Laptop,
   Leaf,
   Lock,
@@ -59,6 +60,7 @@ import {
 } from '../utils/firebaseAccount';
 import { auth } from '../firebase';
 import type { NotificationPermissionState } from '../utils/notifications';
+import { APP_LANGUAGES, useI18n } from '../utils/i18n';
 import { PWAInstallButton } from './PWAInstallButton';
 import { QRCodeView } from './QRCodeView';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -143,6 +145,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   autoFocusUsername = false,
   onClose,
 }) => {
+  const { lang, locale, setLang, t } = useI18n();
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [name, setName] = useState(profile.name);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -753,11 +756,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   };
 
   const lastSyncLabel = profile.lastAccountSync
-    ? new Intl.DateTimeFormat('fr-FR', {
+    ? new Intl.DateTimeFormat(locale, {
         hour: '2-digit',
         minute: '2-digit',
       }).format(new Date(profile.lastAccountSync))
-    : 'Jamais';
+    : '—';
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4">
@@ -771,13 +774,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           <div className="flex items-center gap-2">
             <User className="h-5 w-5 text-teal-700 dark:text-teal-400" />
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-              Mon identité Ondes
+              {t('profile.title')}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fermer"
+            aria-label={t('common.close')}
             className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-5 w-5" />
@@ -843,7 +846,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
               <div className="min-w-0 space-y-0.5">
                 <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Identifiant Ondes
+                  {t('profile.id_label')}
                 </p>
                 <div className="flex items-center gap-1.5">
                   <p className="truncate font-semibold text-base text-slate-900 dark:text-slate-100">
@@ -860,11 +863,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <button
               type="button"
               onClick={onToggleDark}
-              aria-label={darkMode ? 'Passer en mode clair' : 'Passer en mode sombre'}
+              aria-label={darkMode ? t('profile.light') : t('profile.dark')}
               className="flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
               {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              <span>{darkMode ? 'Clair' : 'Sombre'}</span>
+              <span>{darkMode ? t('profile.light') : t('profile.dark')}</span>
             </button>
           </div>
 
@@ -884,14 +887,46 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   await onSaveAvatar('');
                   setSavingAvatar(false);
                 }}
-                aria-label="Retirer la photo de profil"
+                aria-label={t('profile.remove_photo')}
                 className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 shrink-0"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Retirer photo</span>
+                <span>{t('profile.remove_photo')}</span>
               </button>
             </div>
           )}
+        </div>
+
+        {/* Sélecteur de langue rapide : Français · English · Deutsch · 中文 */}
+        <div className="mt-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+              <Globe className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              <span>{t('lang.title')}</span>
+            </div>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {APP_LANGUAGES.find((l) => l.id === lang)?.nativeLabel}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            {APP_LANGUAGES.map((option) => {
+              const active = lang === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setLang(option.id)}
+                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-teal-600 bg-teal-700 text-white shadow-xs'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-teal-600/50 hover:bg-slate-100/70 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="truncate">{option.nativeLabel}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Espace réservé au propriétaire (lyssarcey@gmail.com) : vue épurée + alerte repliable */}
@@ -1261,7 +1296,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               htmlFor="my-profile-name"
               className="block text-xs font-medium text-slate-700 dark:text-slate-300"
             >
-              Votre nom unique affiché
+              {t('profile.unique_name')}
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -1277,7 +1312,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 disabled={!nameStatus.available || nameStatus.checking || savingName}
                 className="min-h-[44px] rounded-xl bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-40 whitespace-nowrap shrink-0"
               >
-                {savingName ? '...' : 'Enregistrer'}
+                {savingName ? '...' : t('common.save')}
               </button>
             </div>
             {nameStatus.checking ? (
@@ -1289,7 +1324,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </p>
             ) : name.trim() !== profile.name ? (
               <p className="text-[11px] text-teal-700 dark:text-teal-400">
-                Ce nom est disponible.
+                {t('profile.name_available')}
               </p>
             ) : null}
             {saveError && (
@@ -1313,10 +1348,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     )}
                     <span className="truncate">
                       {profile.authProvider === 'google'
-                        ? 'Connecté via Google'
+                        ? t('profile.connected_google')
                         : profile.authProvider === 'phone'
-                        ? 'Connecté par téléphone'
-                        : 'Connecté par e-mail'}
+                        ? t('profile.connected_phone')
+                        : t('profile.connected_email')}
                     </span>
                     {(firebaseUser?.emailVerified ||
                       profile.emailVerified ||
@@ -1355,17 +1390,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                 >
                   <LogOut className="h-4 w-4" />
-                  <span>Déconnexion</span>
+                  <span>{t('profile.sign_out')}</span>
                 </button>
               </div>
             ) : (
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 space-y-0.5">
                   <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    Mode local sans compte
+                    {t('profile.local_mode')}
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Reliez Google, e-mail ou téléphone pour sauvegarder votre identité.
+                    {t('profile.local_mode_desc')}
                   </p>
                 </div>
                 <button
@@ -1377,7 +1412,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 text-xs font-medium text-white hover:bg-teal-800 shrink-0"
                 >
                   <LogIn className="h-4 w-4" />
-                  <span>Se connecter</span>
+                  <span>{t('profile.sign_in')}</span>
                 </button>
               </div>
             )}
@@ -1415,11 +1450,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     }}
                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-semibold text-white hover:bg-sky-700 shrink-0"
                   >
-                    <span>{isCertified ? 'Gérer' : 'Certifier'}</span>
+                    <span>
+                      {isCertified
+                        ? t('profile.premium_manage')
+                        : t('profile.premium_certify')}
+                    </span>
                   </button>
                 </div>
 
-                {/* Section repliable 1 : Apparence, Notifications & Éco */}
+                {/* Section repliable 1 : Apparence, langue, Notifications & Éco */}
                 <div className="py-5 space-y-3">
                   <button
                     type="button"
@@ -1430,12 +1469,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
                         <Palette className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
-                        <span>Apparence, alertes &amp; Éco</span>
+                        <span>{t('profile.prefs_title')}</span>
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        Thème {currentThemeMeta.label} · Notifications{' '}
-                        {profile.notificationsEnabled ? 'activées' : 'désactivées'}
-                        {ecoMode ? ' · Ultra-Éco actif' : ''}
+                        {t('profile.theme')} {currentThemeMeta.label} · {t('profile.notifications')}{' '}
+                        {profile.notificationsEnabled ? t('common.enabled').toLowerCase() : 'off'}
+                        {ecoMode ? ` · ${t('profile.eco_mode')}` : ''}
                       </p>
                     </div>
                     {preferencesOpen ? (
@@ -1450,7 +1489,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                            Thème · {currentThemeMeta.label}
+                            {t('profile.theme')} · {currentThemeMeta.label}
                           </span>
                           {!isCertified && (
                             <button
@@ -1461,7 +1500,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                               }}
                               className="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline shrink-0"
                             >
-                              Débloquer
+                              {t('profile.unlock')}
                             </button>
                           )}
                         </div>
@@ -1514,7 +1553,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                               ) : (
                                 <BellOff className="h-3.5 w-3.5 text-slate-500 shrink-0" />
                               )}
-                              <span>Notifications</span>
+                            <span>{t('profile.notifications')}</span>
                             </div>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
                               {profile.notificationsEnabled
@@ -1535,7 +1574,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                                 : 'bg-teal-700 text-white hover:bg-teal-800'
                             }`}
                           >
-                            {profile.notificationsEnabled ? 'Activées' : 'Activer'}
+                            {profile.notificationsEnabled ? t('common.enabled') : t('common.enable')}
                           </button>
                         </div>
                         {profile.notificationsEnabled &&
@@ -1581,12 +1620,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                                   : 'text-slate-500'
                               }`}
                             />
-                            <span>Mode Ultra-Éco</span>
+                            <span>{t('profile.eco_mode')}</span>
                           </div>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {ecoMode
-                              ? 'Actif : synchro allégée et médias chargés au clic.'
-                              : 'Économisez vos Mo sur les réseaux lents.'}
+                            {ecoMode ? t('profile.eco_active') : t('profile.eco_desc')}
                           </p>
                         </div>
                         <button
@@ -1598,7 +1635,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                               : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                           }`}
                         >
-                          {ecoMode ? 'Activé' : 'Activer'}
+                          {ecoMode ? t('common.enabled') : t('common.enable')}
                         </button>
                       </div>
                     </div>
@@ -1620,7 +1657,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     <Compass className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
-                    <span>Profil Ondes Rencontre</span>
+                    <span>{t('profile.rencontre_title')}</span>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {rVisible
@@ -1748,7 +1785,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <div className="min-w-0 space-y-0.5">
                 <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
                   <Laptop className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
-                  <span>Appareils, QR &amp; Hors ligne</span>
+                  <span>{t('profile.devices_title')}</span>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   Carte contact, clé multi-appareils · Sync : {lastSyncLabel}
@@ -1924,7 +1961,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                     >
                       <Clock className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
-                      <span>File hors ligne ({pendingCount})</span>
+                      <span>
+                        {t('profile.offline_queue')} ({pendingCount})
+                      </span>
                     </button>
                   )}
 
@@ -1940,7 +1979,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     >
                       <Plane className="h-3.5 w-3.5 shrink-0" />
                       <span>
-                        {simulatedOffline ? 'Quitter mode avion' : 'Simuler hors ligne'}
+                        {simulatedOffline
+                          ? t('profile.leave_offline')
+                          : t('profile.sim_offline')}
                       </span>
                     </button>
                   )}
@@ -1958,7 +1999,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                     >
                       <Sparkles className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
-                      <span>Revoir l’aperçu Ondes (2 étapes)</span>
+                      <span>{t('profile.review_guide')}</span>
                     </button>
                   )}
                 </div>

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { Contact } from '../types/messaging';
 import { normalizeAccountName } from '../utils/fileHelpers';
+import { useI18n } from '../utils/i18n';
 import { VerifiedBadge } from './VerifiedBadge';
 
 interface DirectoryViewProps {
@@ -45,6 +46,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
   onDeleteContact,
   onOpenScanner,
 }) => {
+  const { locale, t } = useI18n();
   const [search, setSearch] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
   const [name, setName] = useState('');
@@ -60,9 +62,9 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
       (c) => !c.isGroup && c.code.toUpperCase() !== 'OND-GUIDE'
     );
     return [...list].sort((a, b) =>
-      a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' })
+      a.name.localeCompare(b.name, locale, { sensitivity: 'base' })
     );
-  }, [contacts]);
+  }, [contacts, locale]);
 
   const filteredContacts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -165,7 +167,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
             </div>
             <div className="min-w-0">
               <h1 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-                Répertoire OND
+                {t('dir.title')}
               </h1>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                 {ondesContacts.length === 0
@@ -184,7 +186,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
               className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
               <QrCode className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-              <span>Scanner QR</span>
+              <span>{t('header.scan_qr')}</span>
             </button>
             <button
               type="button"
@@ -195,7 +197,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
               className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0 transition-colors"
             >
               <UserPlus className="h-4 w-4" />
-              <span>{showAddForm ? 'Fermer' : 'Nouveau contact OND'}</span>
+              <span>{showAddForm ? t('common.close') : t('dir.new_contact')}</span>
             </button>
           </div>
         </div>
@@ -209,7 +211,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                 <Plus className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                <span>Enregistrer un contact OND</span>
+                <span>{t('dir.add_title')}</span>
               </div>
               <span className="text-[11px] font-mono text-slate-400">
                 Format OND-XXXX
@@ -222,7 +224,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                   htmlFor="dir-contact-name"
                   className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
-                  Nom du contact
+                  {t('dir.name_label')}
                 </label>
                 <input
                   id="dir-contact-name"
@@ -243,7 +245,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                   htmlFor="dir-contact-code"
                   className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
-                  Identifiant OND
+                  {t('dir.code_label')}
                 </label>
                 <input
                   id="dir-contact-code"
@@ -264,7 +266,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                   htmlFor="dir-contact-note"
                   className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
-                  Note (optionnel)
+                  {t('dir.note_label')}
                 </label>
                 <input
                   id="dir-contact-note"
@@ -291,7 +293,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-700 px-5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 transition-colors"
               >
                 <Check className="h-4 w-4" />
-                <span>{saving ? 'Enregistrement…' : 'Enregistrer dans mon répertoire'}</span>
+                <span>{saving ? t('common.saving') : t('dir.save_btn')}</span>
               </button>
             </div>
           </form>
@@ -305,7 +307,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Rechercher dans le répertoire (nom, code OND-XXXX, note)…"
+              placeholder={t('dir.search_placeholder')}
               className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pl-10 pr-4 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none shadow-xs"
             />
           </div>
@@ -317,7 +319,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
             <Users className="mx-auto h-8 w-8 text-slate-400" />
             <p className="mt-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
               {ondesContacts.length === 0
-                ? 'Aucun contact OND enregistré pour le moment'
+                ? t('dir.empty_title')
                 : 'Aucun contact ne correspond à cette recherche'}
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -383,12 +385,12 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                       {copiedCode === contact.code ? (
                         <>
                           <Check className="h-3 w-3 text-teal-600" />
-                          <span>Copié</span>
+                          <span>{t('common.copied')}</span>
                         </>
                       ) : (
                         <>
                           <Copy className="h-3 w-3" />
-                          <span>Copier</span>
+                          <span>{t('common.copy')}</span>
                         </>
                       )}
                     </button>
@@ -401,13 +403,13 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                       className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 transition-colors"
                     >
                       <MessageSquare className="h-4 w-4" />
-                      <span>Discuter</span>
+                      <span>{t('dir.chat_btn')}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => onEditContact(contact)}
-                      aria-label={`Modifier ${contact.name}`}
-                      title="Modifier la fiche contact"
+                      aria-label={`${t('common.edit')} ${contact.name}`}
+                      title={t('common.edit')}
                       className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
                     >
                       <Edit3 className="h-4 w-4" />
@@ -421,7 +423,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                         }}
                         className="min-h-[42px] rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 shrink-0"
                       >
-                        Confirmer
+                        {t('common.confirm')}
                       </button>
                     ) : (
                       <button

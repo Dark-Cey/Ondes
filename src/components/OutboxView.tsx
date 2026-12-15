@@ -1,6 +1,7 @@
 import React from 'react';
 import { Clock, QrCode, RefreshCw, Trash2, WifiOff } from 'lucide-react';
 import type { ChatMessage, Contact } from '../types/messaging';
+import { useI18n } from '../utils/i18n';
 
 interface OutboxViewProps {
   pendingMessages: ChatMessage[];
@@ -23,6 +24,7 @@ export const OutboxView: React.FC<OutboxViewProps> = ({
   onOpenContact,
   onDeletePending,
 }) => {
+  const { locale, t } = useI18n();
   const getContactName = (contactId: string, fallbackCode: string) => {
     return contacts.find((c) => c.id === contactId)?.name ?? fallbackCode;
   };
@@ -33,11 +35,11 @@ export const OutboxView: React.FC<OutboxViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
           <div>
             <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-              File d’attente hors ligne
+              {t('outbox.title')}
             </h2>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
               {pendingMessages.length === 0
-                ? 'Tous vos messages ont été transmis ou synchronisés.'
+                ? t('outbox.empty_desc')
                 : `${pendingMessages.length} message${
                     pendingMessages.length > 1 ? 's' : ''
                   } stocké${
@@ -53,7 +55,7 @@ export const OutboxView: React.FC<OutboxViewProps> = ({
             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Synchronisation...' : 'Synchroniser maintenant'}
+            {syncing ? t('outbox.syncing') : t('outbox.sync_now')}
           </button>
         </div>
 
@@ -61,7 +63,7 @@ export const OutboxView: React.FC<OutboxViewProps> = ({
           <div className="flex items-start gap-3 rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 p-4 text-sm text-amber-900 dark:text-amber-200">
             <WifiOff className="h-5 w-5 shrink-0 mt-0.5" />
             <div>
-              <p className="font-medium">Aucune connexion internet active</p>
+              <p className="font-medium">{t('outbox.no_internet')}</p>
               <p className="mt-0.5 text-xs text-amber-800/90 dark:text-amber-300/90">
                 Ces messages partiront automatiquement dès qu’un accès internet reviendra, ou vous pouvez les afficher en QR code pour les transmettre tout de suite à un appareil proche.
               </p>
@@ -73,7 +75,7 @@ export const OutboxView: React.FC<OutboxViewProps> = ({
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center">
             <Clock className="mx-auto h-8 w-8 text-slate-400" />
             <p className="mt-3 text-sm font-medium text-slate-800 dark:text-slate-200">
-              La file d’attente est vide
+              {t('outbox.empty_title')}
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Activez le mode avion ou « Mode hors ligne » puis envoyez un message pour le voir patienter ici.
@@ -83,7 +85,7 @@ export const OutboxView: React.FC<OutboxViewProps> = ({
           <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
             {pendingMessages.map((msg) => {
               const contactName = getContactName(msg.contactId, msg.recipientCode);
-              const dateStr = new Intl.DateTimeFormat('fr-FR', {
+              const dateStr = new Intl.DateTimeFormat(locale, {
                 day: '2-digit',
                 month: 'short',
                 hour: '2-digit',
@@ -129,7 +131,7 @@ export const OutboxView: React.FC<OutboxViewProps> = ({
                         className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                       >
                         <QrCode className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
-                        Transmettre en QR
+                        {t('outbox.send_qr')}
                       </button>
                     )}
                     <button

@@ -11,6 +11,7 @@ import {
   Video,
 } from 'lucide-react';
 import type { CallLogItem, CallMediaKind, Contact } from '../types/messaging';
+import { useI18n } from '../utils/i18n';
 import { VerifiedBadge } from './VerifiedBadge';
 
 type CallFilter = 'all' | 'missed' | 'received' | 'outgoing';
@@ -37,7 +38,12 @@ function formatCallDuration(seconds?: number): string {
   return `${mins} min ${secs.toString().padStart(2, '0')} s`;
 }
 
-function formatCallTimestamp(ts: number): string {
+function formatCallTimestamp(
+  ts: number,
+  locale: string,
+  todayLabel: string,
+  yesterdayLabel: string
+): string {
   const now = new Date();
   const target = new Date(ts);
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -46,18 +52,18 @@ function formatCallTimestamp(ts: number): string {
     target.getMonth(),
     target.getDate()
   ).getTime();
-  const timePart = new Intl.DateTimeFormat('fr-FR', {
+  const timePart = new Intl.DateTimeFormat(locale, {
     hour: '2-digit',
     minute: '2-digit',
   }).format(target);
 
   if (startOfTarget === startOfToday) {
-    return `Aujourd’hui · ${timePart}`;
+    return `${todayLabel} · ${timePart}`;
   }
   if (startOfTarget === startOfToday - 86_400_000) {
-    return `Hier · ${timePart}`;
+    return `${yesterdayLabel} · ${timePart}`;
   }
-  const datePart = new Intl.DateTimeFormat('fr-FR', {
+  const datePart = new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     month: 'short',
   }).format(target);
@@ -72,6 +78,7 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
   onClearHistory,
   onBackToChats,
 }) => {
+  const { locale, t } = useI18n();
   const [filter, setFilter] = useState<CallFilter>('all');
 
   const contactByCode = useMemo(() => {
@@ -123,10 +130,10 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
   }, [calls, filter]);
 
   const tabs: Array<{ id: CallFilter; label: string; count: number }> = [
-    { id: 'all', label: 'Tous', count: counts.all },
-    { id: 'missed', label: 'Manqués', count: counts.missed },
-    { id: 'received', label: 'Reçus', count: counts.received },
-    { id: 'outgoing', label: 'Émis', count: counts.outgoing },
+    { id: 'all', label: t('calls.filter_all'), count: counts.all },
+    { id: 'missed', label: t('calls.filter_missed'), count: counts.missed },
+    { id: 'received', label: t('calls.filter_received'), count: counts.received },
+    { id: 'outgoing', label: t('calls.filter_outgoing'), count: counts.outgoing },
   ];
 
   return (
@@ -139,7 +146,7 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
               <button
                 type="button"
                 onClick={onBackToChats}
-                aria-label="Retour aux discussions"
+                aria-label={t('thread.back_chats')}
                 className="lg:hidden flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
               >
                 <ArrowLeft className="h-5 w-5" />
@@ -150,12 +157,18 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
             </div>
             <div className="min-w-0">
               <h1 className="truncate font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
-                Journal d’appels
+                {t('calls.title')}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
-                {counts.missed} manqué{counts.missed > 1 ? 's' : ''} ·{' '}
-                {counts.received} reçu{counts.received > 1 ? 's' : ''} ·{' '}
-                {counts.outgoing} émis
+                {counts.missed}{' '}
+                {counts.missed > 1
+                  ? t('calls.summary_missed_many')
+                  : t('calls.summary_missed_one')}{' '}
+                · {counts.received}{' '}
+                {counts.received > 1
+                  ? t('calls.summary_received_many')
+                  : t('calls.summary_received_one')}{' '}
+                · {counts.outgoing} {t('calls.summary_outgoing')}
               </p>
             </div>
           </div>
@@ -167,7 +180,7 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 transition-colors shrink-0"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>Effacer</span>
+              <span>{t('common.clear')}</span>
             </button>
           )}
         </div>
@@ -221,15 +234,15 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
               </div>
               <p className="mt-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {filter === 'missed'
-                  ? 'Aucun appel manqué'
+                  ? t('calls.empty_missed')
                   : filter === 'received'
-                  ? 'Aucun appel reçu'
+                  ? t('calls.empty_received')
                   : filter === 'outgoing'
-                  ? 'Aucun appel émis'
-                  : 'Aucun appel enregistré'}
+                  ? t('calls.empty_outgoing')
+                  : t('calls.empty_all')}
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Les appels vocaux et vidéo (reçus, manqués ou sans réponse après 1 min) apparaîtront ici.
+                {t('calls.empty_hint')}
               </p>
             </div>
           ) : (
@@ -255,32 +268,40 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
               if (item.outcome === 'missed') {
                 outcomeLabel =
                   item.mediaKind === 'video'
-                    ? 'Appel vidéo manqué'
-                    : 'Appel vocal manqué';
+                    ? t('calls.video_missed')
+                    : t('calls.audio_missed');
                 outcomeClass = 'text-rose-600 dark:text-rose-400 font-medium';
                 OutcomeIcon = PhoneMissed;
               } else if (item.outcome === 'received') {
                 outcomeLabel = `${
-                  item.mediaKind === 'video' ? 'Vidéo reçu' : 'Appel reçu'
+                  item.mediaKind === 'video'
+                    ? t('calls.video_received')
+                    : t('calls.audio_received')
                 }${durationLabel ? ` · ${durationLabel}` : ''}`;
                 outcomeClass = 'text-emerald-700 dark:text-emerald-400 font-medium';
                 OutcomeIcon = PhoneIncoming;
               } else if (item.outcome === 'outgoing_answered') {
                 outcomeLabel = `${
-                  item.mediaKind === 'video' ? 'Vidéo émis' : 'Appel émis'
+                  item.mediaKind === 'video'
+                    ? t('calls.video_outgoing')
+                    : t('calls.audio_outgoing')
                 }${durationLabel ? ` · ${durationLabel}` : ''}`;
                 outcomeClass = 'text-teal-700 dark:text-teal-400';
                 OutcomeIcon = PhoneOutgoing;
               } else if (item.outcome === 'no_answer') {
                 outcomeLabel = `${
-                  item.mediaKind === 'video' ? 'Vidéo' : 'Appel'
-                } · Sans réponse`;
+                  item.mediaKind === 'video'
+                    ? t('calls.kind_video')
+                    : t('calls.kind_audio')
+                } · ${t('calls.no_answer')}`;
                 outcomeClass = 'text-amber-700 dark:text-amber-400';
                 OutcomeIcon = PhoneOutgoing;
               } else {
                 outcomeLabel = `${
-                  item.mediaKind === 'video' ? 'Vidéo' : 'Appel'
-                } · Refusé`;
+                  item.mediaKind === 'video'
+                    ? t('calls.kind_video')
+                    : t('calls.kind_audio')
+                } · ${t('calls.rejected')}`;
                 outcomeClass = 'text-slate-500 dark:text-slate-400';
                 OutcomeIcon = PhoneOff;
               }
@@ -314,7 +335,13 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
                         <span className="truncate">{outcomeLabel}</span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                        {formatCallTimestamp(item.startedAt)} · {item.peerCode}
+                        {formatCallTimestamp(
+                          item.startedAt,
+                          locale,
+                          t('common.today'),
+                          t('common.yesterday')
+                        )}{' '}
+                        · {item.peerCode}
                       </p>
                     </div>
                   </div>
@@ -325,8 +352,8 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
                       onClick={() =>
                         onOpenChatByCode(item.peerCode, displayName)
                       }
-                      aria-label={`Écrire à ${displayName}`}
-                      title="Ouvrir la discussion"
+                      aria-label={`${t('calls.open_chat')} (${displayName})`}
+                      title={t('calls.open_chat')}
                       className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-teal-600 hover:text-teal-700 dark:hover:text-teal-400 transition-colors"
                     >
                       <MessageSquare className="h-4 w-4" />
@@ -336,8 +363,8 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
                       onClick={() =>
                         onStartCall(item.peerCode, displayName, 'audio', isPremium)
                       }
-                      aria-label={`Appeler ${displayName} en vocal`}
-                      title="Rappeler en audio"
+                      aria-label={`${t('calls.callback_audio')} (${displayName})`}
+                      title={t('calls.callback_audio')}
                       className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors"
                     >
                       <Phone className="h-4 w-4" />
@@ -347,8 +374,8 @@ export const CallsHistoryView: React.FC<CallsHistoryViewProps> = ({
                       onClick={() =>
                         onStartCall(item.peerCode, displayName, 'video', isPremium)
                       }
-                      aria-label={`Appeler ${displayName} en vidéo`}
-                      title="Rappeler en vidéo"
+                      aria-label={`${t('calls.callback_video')} (${displayName})`}
+                      title={t('calls.callback_video')}
                       className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors"
                     >
                       <Video className="h-4 w-4" />

@@ -5,10 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Ondes — Messagerie sans internet</title>
     <meta name="description" content="Application de messagerie hors ligne permettant d'envoyer des messages par capsule QR optique, P2P local WebRTC et file d'attente différée." />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="application-name" content="Ondes" />
+    <meta property="og:site_name" content="Ondes" />
+    <meta property="og:locale" content="fr_FR" />
     <meta property="og:title" content="Ondes — Messagerie sans internet" />
     <meta property="og:description" content="Application de messagerie hors ligne permettant d'envoyer des messages par capsule QR optique, P2P local WebRTC et file d'attente différée." />
     <meta property="og:type" content="website" />
+    <meta property="og:image" content="/screenshot-desktop.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Ondes — Messagerie sans internet" />
+    <meta name="twitter:description" content="Messagerie hors ligne, capsules QR optiques, appels audio/vidéo et discussions sécurisées avec Ondes." />
+    <meta name="twitter:image" content="/screenshot-desktop.jpg" />
     <meta name="theme-color" content="#0F766E" />
     <meta name="msapplication-TileColor" content="#0F766E" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -25,9 +33,36 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Ondes",
+        "alternateName": ["Ondes Messagerie", "Ondes App"],
+        "applicationCategory": "CommunicationApplication",
+        "operatingSystem": "Web, Android, Windows, iOS",
+        "inLanguage": "fr",
+        "description": "Application de messagerie hors ligne permettant d'envoyer des messages par capsule QR optique, P2P local WebRTC, appels audio/vidéo et file d'attente différée.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "XAF"
+        }
+      }
+    </script>
   </head>
   <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased selection:bg-teal-600/20 selection:text-teal-900 dark:selection:text-teal-200">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:680px;margin:40px auto;padding:24px;font-family:sans-serif">
+        <h1>Ondes — Messagerie sans internet</h1>
+        <p>
+          Ondes est une application de messagerie hors ligne et en ligne : discussions sécurisées,
+          capsules QR optiques sans internet, P2P local WebRTC, statuts 24h et appels audio/vidéo.
+        </p>
+        <p><a href="/privacy">Politique de confidentialité</a></p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

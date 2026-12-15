@@ -12,6 +12,25 @@ const updateSW = registerSW({
   },
 });
 
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+  let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (!canonicalLink) {
+    canonicalLink = document.createElement('link');
+    canonicalLink.rel = 'canonical';
+    document.head.appendChild(canonicalLink);
+  }
+  canonicalLink.href = canonicalUrl;
+
+  let ogUrlMeta = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+  if (!ogUrlMeta) {
+    ogUrlMeta = document.createElement('meta');
+    ogUrlMeta.setAttribute('property', 'og:url');
+    document.head.appendChild(ogUrlMeta);
+  }
+  ogUrlMeta.content = canonicalUrl;
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>

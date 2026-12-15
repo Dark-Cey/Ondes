@@ -8567,6 +8567,54 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
     res.send(privacyHtml);
   });
 
+  const resolvePublicOrigin = (req: express.Request) => {
+    const envUrl = process.env.APP_URL?.trim();
+    if (envUrl) {
+      try {
+        return new URL(envUrl).origin;
+      } catch {
+        // ignore invalid APP_URL
+      }
+    }
+    const xfProto = String(req.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim();
+    const proto = xfProto || req.protocol || 'https';
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').trim();
+    return host ? `${proto}://${host}` : 'https://ondes-768g.onrender.com';
+  };
+
+  app.get('/robots.txt', (req, res) => {
+    const origin = resolvePublicOrigin(req);
+    res.type('text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(
+      `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\n\nSitemap: ${origin}/sitemap.xml\n`
+    );
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = resolvePublicOrigin(req);
+    const lastMod = new Date().toISOString().slice(0, 10);
+    res.type('application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${origin}/</loc>
+    <lastmod>${lastMod}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>${origin}/privacy</loc>
+    <lastmod>${lastMod}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+</urlset>`);
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer } = await import('vite');

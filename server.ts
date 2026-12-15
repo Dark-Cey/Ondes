@@ -8615,6 +8615,12 @@ Contexte utilisateur actuel : Nom = ${cleanUserName}, Code = ${cleanUserCode}, C
 </urlset>`);
   });
 
+  app.get('/googlecf304c9273caca27.html', (_req, res) => {
+    res.type('text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send('google-site-verification: googlecf304c9273caca27.html\n');
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer } = await import('vite');

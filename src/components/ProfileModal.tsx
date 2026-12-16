@@ -20,30 +20,59 @@ import {
   LogOut,
   Mail,
   Moon,
+  Music,
   Palette,
   Phone,
   Plane,
+  Play,
   QrCode,
   RefreshCw,
   Search,
   Send,
   ShieldCheck,
+  Smartphone,
   Sparkles,
+  Square,
   Sun,
   Trash2,
+  Type,
+  Upload,
   User,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type { AppThemeId, Contact, UserProfile } from '../types/messaging';
 import { APP_THEMES, getAppThemeMeta } from '../utils/themes';
 import {
+  FONT_FAMILY_OPTIONS,
+  FONT_SIZE_OPTIONS,
+  getTypographyPreferences,
+  setTypographyPreferences,
+  type FontFamilyId,
+  type TypographyPreferences,
+} from '../utils/typography';
+import {
+  getRingtonePreferences,
+  previewRingtone,
+  removeCustomRingtoneFile,
+  RINGTONE_PRESETS,
+  saveCustomRingtoneFile,
+  saveRingtonePreferences,
+  stopRingtonePreview,
+  subscribeRingtonePreview,
+  type RingtoneModeId,
+  type RingtonePreferences,
+} from '../utils/ringtone';
+import {
   encodeAccountSyncCapsule,
   encodeContactCapsule,
 } from '../utils/capsule';
 import {
   compressAvatarToDataUrl,
+  formatBytes,
   isPlaceholderOndesName,
   normalizeAccountName,
 } from '../utils/fileHelpers';
@@ -60,7 +89,7 @@ import {
 } from '../utils/firebaseAccount';
 import { auth } from '../firebase';
 import type { NotificationPermissionState } from '../utils/notifications';
-import { APP_LANGUAGES, useI18n } from '../utils/i18n';
+import { APP_LANGUAGES, useI18n, type TranslationKey } from '../utils/i18n';
 import { PWAInstallButton } from './PWAInstallButton';
 import { QRCodeView } from './QRCodeView';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -179,6 +208,23 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [copiedSync, setCopiedSync] = useState(false);
   const [testingPush, setTestingPush] = useState(false);
   const [pushFeedback, setPushFeedback] = useState('');
+  const [typographyPrefs, setTypographyPrefs] = useState<TypographyPreferences>(() =>
+    getTypographyPreferences()
+  );
+  const [ringtonePrefs, setRingtonePrefs] = useState<RingtonePreferences>(() =>
+    getRingtonePreferences()
+  );
+  const [previewingMode, setPreviewingMode] = useState<RingtoneModeId | null>(null);
+  const [uploadingRingtone, setUploadingRingtone] = useState(false);
+  const [ringtoneError, setRingtoneError] = useState('');
+
+  useEffect(() => {
+    const unsub = subscribeRingtonePreview(setPreviewingMode);
+    return () => {
+      unsub();
+      stopRingtonePreview();
+    };
+  }, []);
 
   useEffect(() => {
     if (!autoFocusUsername) return;
@@ -1425,6 +1471,22 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 (!profile.premiumExpiresAt || profile.premiumExpiresAt > Date.now())
             );
             const currentThemeMeta = getAppThemeMeta(activeTheme);
+            const fontLabelMap: Record<FontFamilyId, TranslationKey> = {
+              modern: 'font.family_modern',
+              rounded: 'font.family_rounded',
+              editorial: 'font.family_editorial',
+              geo: 'font.family_geo',
+              mono: 'font.family_mono',
+            };
+            const ringtoneLabelMap: Record<RingtoneModeId, TranslationKey> = {
+              classic: 'ringtone.mode_classic',
+              marimba: 'ringtone.mode_marimba',
+              crystal: 'ringtone.mode_crystal',
+              pulse: 'ringtone.mode_pulse',
+              discrete: 'ringtone.mode_discrete',
+              silent: 'ringtone.mode_silent',
+              custom: 'ringtone.mode_custom',
+            };
             return (
               <>
                 <div className="py-5 flex items-center justify-between gap-3">
@@ -1458,7 +1520,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   </button>
                 </div>
 
-                {/* Section repliable 1 : Apparence, langue, Notifications & Éco */}
+                {/* Section repliable 1 : Apparence, police, sonnerie, Notifications & Éco */}
                 <div className="py-5 space-y-3">
                   <button
                     type="button"
@@ -1472,8 +1534,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                         <span>{t('profile.prefs_title')}</span>
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {t('profile.theme')} {currentThemeMeta.label} · {t('profile.notifications')}{' '}
-                        {profile.notificationsEnabled ? t('common.enabled').toLowerCase() : 'off'}
+                        {t('profile.theme')} {currentThemeMeta.label} · {t(fontLabelMap[typographyPrefs.fontFamily])} · {t(ringtoneLabelMap[ringtonePrefs.mode])}
                         {ecoMode ? ` · ${t('profile.eco_mode')}` : ''}
                       </p>
                     </div>
@@ -1541,6 +1602,335 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                               </button>
                             );
                           })}
+                        </div>
+                      </div>
+
+                      {/* Police & taille du texte */}
+                      <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            <Type className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                            <span>{t('font.section_title')}</span>
+                          </div>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {t(fontLabelMap[typographyPrefs.fontFamily])} ·{' '}
+                            {t(
+                              FONT_SIZE_OPTIONS.find(
+                                (s) => s.id === typographyPrefs.fontSize
+                              )?.labelKey ?? 'font.size_md'
+                            )}
+                          </span>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                            {t('font.family_label')}
+                          </p>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {FONT_FAMILY_OPTIONS.map((fontOpt) => {
+                              const selected =
+                                typographyPrefs.fontFamily === fontOpt.id;
+                              return (
+                                <button
+                                  key={fontOpt.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const next = setTypographyPreferences({
+                                      fontFamily: fontOpt.id,
+                                    });
+                                    setTypographyPrefs(next);
+                                  }}
+                                  className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
+                                    selected
+                                      ? 'border-teal-600 bg-teal-50/40 dark:bg-teal-950/30 ring-1 ring-teal-600/20'
+                                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-teal-600/50'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex items-center gap-2">
+                                    <span
+                                      className="text-sm font-semibold text-teal-700 dark:text-teal-400 shrink-0"
+                                      style={{ fontFamily: fontOpt.previewFamily }}
+                                    >
+                                      Aa
+                                    </span>
+                                    <span
+                                      className="truncate text-xs font-medium text-slate-800 dark:text-slate-200"
+                                      style={{ fontFamily: fontOpt.previewFamily }}
+                                    >
+                                      {t(fontLabelMap[fontOpt.id])}
+                                    </span>
+                                  </div>
+                                  {selected && (
+                                    <Check className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                            {t('font.size_label')}
+                          </p>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {FONT_SIZE_OPTIONS.map((sizeOpt) => {
+                              const selected =
+                                typographyPrefs.fontSize === sizeOpt.id;
+                              return (
+                                <button
+                                  key={sizeOpt.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const next = setTypographyPreferences({
+                                      fontSize: sizeOpt.id,
+                                    });
+                                    setTypographyPrefs(next);
+                                  }}
+                                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors ${
+                                    selected
+                                      ? 'border-teal-600 bg-teal-700 text-white shadow-xs'
+                                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-teal-600/50'
+                                  }`}
+                                >
+                                  <span>{t(sizeOpt.labelKey)}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <p className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                          {t('font.preview_sample')}
+                        </p>
+                      </div>
+
+                      {/* Sonnerie personnalisable */}
+                      <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {ringtonePrefs.mode === 'silent' ? (
+                                <VolumeX className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                              ) : (
+                                <Music className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                              )}
+                              <span>{t('ringtone.section_title')}</span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {t('ringtone.section_subtitle')}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => void previewRingtone(ringtonePrefs.mode)}
+                            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shrink-0 transition-colors ${
+                              previewingMode === ringtonePrefs.mode
+                                ? 'border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {previewingMode === ringtonePrefs.mode ? (
+                              <>
+                                <Square className="h-3.5 w-3.5 fill-current" />
+                                <span>{t('ringtone.stop')}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="h-3.5 w-3.5 fill-current" />
+                                <span>{t('ringtone.test')}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {RINGTONE_PRESETS.filter(
+                            (p) => p.id !== 'custom' || ringtonePrefs.customMeta
+                          ).map((preset) => {
+                            const selected = ringtonePrefs.mode === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => {
+                                  setRingtoneError('');
+                                  const next = saveRingtonePreferences({
+                                    mode: preset.id,
+                                  });
+                                  setRingtonePrefs(next);
+                                  if (preset.id !== 'silent') {
+                                    void previewRingtone(preset.id);
+                                  } else {
+                                    stopRingtonePreview();
+                                  }
+                                }}
+                                className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
+                                  selected
+                                    ? 'border-teal-600 bg-teal-50/40 dark:bg-teal-950/30 ring-1 ring-teal-600/20'
+                                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-teal-600/50'
+                                }`}
+                              >
+                                <span className="truncate text-xs font-medium text-slate-800 dark:text-slate-200">
+                                  {t(ringtoneLabelMap[preset.id])}
+                                </span>
+                                {selected && (
+                                  <Check className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Upload / gestion fichier audio personnalisé */}
+                        <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-medium text-slate-800 dark:text-slate-200">
+                                {ringtonePrefs.customMeta
+                                  ? `${ringtonePrefs.customMeta.name} (${formatBytes(ringtonePrefs.customMeta.size)})`
+                                  : t('ringtone.mode_custom')}
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {t('ringtone.custom_hint')}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/40 px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-300 hover:bg-teal-100/70 dark:hover:bg-teal-950/60">
+                                <Upload className="h-3.5 w-3.5 shrink-0" />
+                                <span>
+                                  {uploadingRingtone
+                                    ? '…'
+                                    : ringtonePrefs.customMeta
+                                    ? t('ringtone.replace_btn')
+                                    : t('ringtone.upload_btn')}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus"
+                                  disabled={uploadingRingtone}
+                                  className="hidden"
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (!file) return;
+                                    setRingtoneError('');
+                                    setUploadingRingtone(true);
+                                    const res = await saveCustomRingtoneFile(file);
+                                    setUploadingRingtone(false);
+                                    if (!res.ok) {
+                                      setRingtoneError(
+                                        res.errorCode === 'too_large'
+                                          ? t('ringtone.err_too_large')
+                                          : res.errorCode === 'storage_error'
+                                          ? t('ringtone.err_storage')
+                                          : t('ringtone.err_invalid')
+                                      );
+                                      return;
+                                    }
+                                    const next = getRingtonePreferences();
+                                    setRingtonePrefs(next);
+                                    void previewRingtone('custom');
+                                  }}
+                                />
+                              </label>
+                              {ringtonePrefs.customMeta && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    stopRingtonePreview();
+                                    await removeCustomRingtoneFile();
+                                    setRingtonePrefs(getRingtonePreferences());
+                                    setRingtoneError('');
+                                  }}
+                                  className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span className="hidden sm:inline">
+                                    {t('ringtone.remove_custom')}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {ringtoneError && (
+                            <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                              {ringtoneError}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Volume, Vibration & Match messages */}
+                        <div className="space-y-2.5 pt-1">
+                          <div className="flex items-center gap-3">
+                            <Volume2 className="h-4 w-4 text-slate-500 shrink-0" />
+                            <span className="text-xs font-medium text-slate-700 dark:text-slate-300 w-16 shrink-0">
+                              {t('ringtone.volume')}
+                            </span>
+                            <input
+                              type="range"
+                              min={20}
+                              max={100}
+                              step={5}
+                              aria-label={t('ringtone.volume')}
+                              value={Math.round(ringtonePrefs.volume * 100)}
+                              onChange={(e) => {
+                                const vol = Number(e.target.value) / 100;
+                                const next = saveRingtonePreferences({ volume: vol });
+                                setRingtonePrefs(next);
+                              }}
+                              className="flex-1 accent-teal-700 cursor-pointer"
+                            />
+                            <span className="w-10 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                              {Math.round(ringtonePrefs.volume * 100)}%
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = saveRingtonePreferences({
+                                  vibrate: !ringtonePrefs.vibrate,
+                                });
+                                setRingtonePrefs(next);
+                              }}
+                              className={`flex min-h-[40px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                                ringtonePrefs.vibrate
+                                  ? 'border-teal-300 dark:border-teal-700 bg-teal-50/70 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300'
+                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <Smartphone className="h-3.5 w-3.5 shrink-0" />
+                                <span>{t('ringtone.vibrate')}</span>
+                              </span>
+                              <span>{ringtonePrefs.vibrate ? 'ON' : 'OFF'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = saveRingtonePreferences({
+                                  applyToMessages: !ringtonePrefs.applyToMessages,
+                                });
+                                setRingtonePrefs(next);
+                              }}
+                              className={`flex min-h-[40px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                                ringtonePrefs.applyToMessages
+                                  ? 'border-teal-300 dark:border-teal-700 bg-teal-50/70 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300'
+                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              <span className="truncate">
+                                {t('ringtone.apply_messages')}
+                              </span>
+                              <span className="shrink-0">
+                                {ringtonePrefs.applyToMessages ? 'ON' : 'OFF'}
+                              </span>
+                            </button>
+                          </div>
                         </div>
                       </div>
 

@@ -164,6 +164,7 @@ import {
   type NotificationPermissionState,
 } from './utils/notifications';
 import { getAppThemeMeta, isAppThemeId } from './utils/themes';
+import { startCallRingtone, stopCallRingtone } from './utils/ringtone';
 import { useI18n } from './utils/i18n';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -736,7 +737,6 @@ export default function App() {
   const callDisconnectTimerRef = useRef<number | null>(null);
   const callRingTimeoutRef = useRef<number | null>(null);
   const callEndCloseTimerRef = useRef<number | null>(null);
-  const ringtoneTimerRef = useRef<number | null>(null);
   const activeCallMetaRef = useRef<{
     callId: string;
     peerCode: string;
@@ -2074,10 +2074,7 @@ export default function App() {
 
   // Stop call ringtone helper
   const stopRingtone = useCallback(() => {
-    if (ringtoneTimerRef.current !== null) {
-      window.clearInterval(ringtoneTimerRef.current);
-      ringtoneTimerRef.current = null;
-    }
+    stopCallRingtone();
   }, []);
 
   const cleanupCallMedia = useCallback(() => {
@@ -2527,11 +2524,7 @@ export default function App() {
               participants: initialParticipants,
             };
             setActiveGroupCall(session);
-            stopRingtone();
-            playNotifySound('call');
-            ringtoneTimerRef.current = window.setInterval(() => {
-              playNotifySound('call');
-            }, 2200);
+            startCallRingtone('incoming');
             if (profile.notificationsEnabled ?? true) {
               void showSystemNotification(
                 session.groupName,
@@ -2745,11 +2738,7 @@ export default function App() {
             startedAt: sig.serverReceivedAt ?? sig.createdAt ?? Date.now(),
           };
           setActiveCall(session);
-          stopRingtone();
-          playNotifySound('call');
-          ringtoneTimerRef.current = window.setInterval(() => {
-            playNotifySound('call');
-          }, 2200);
+          startCallRingtone('incoming');
 
           if (callRingTimeoutRef.current !== null) {
             window.clearTimeout(callRingTimeoutRef.current);
@@ -6417,11 +6406,7 @@ export default function App() {
         }
       }
 
-      stopRingtone();
-      playNotifySound('call');
-      ringtoneTimerRef.current = window.setInterval(() => {
-        playNotifySound('call');
-      }, 2800);
+      startCallRingtone('outgoing');
 
       sendCallSignal({
         id: crypto.randomUUID(),
@@ -6776,11 +6761,7 @@ export default function App() {
         participants: data.room.participants,
       });
 
-      stopRingtone();
-      playNotifySound('call');
-      ringtoneTimerRef.current = window.setInterval(() => {
-        playNotifySound('call');
-      }, 2800);
+      startCallRingtone('outgoing');
     } catch {
       cleanupGroupCallMedia();
       setActiveGroupCall(null);

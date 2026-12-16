@@ -2,6 +2,7 @@ import {
   deletePushSubscriptionFromCloud,
   syncPushSubscriptionToCloud,
 } from './firebaseAccount';
+import { playCustomizedNotifySound } from './ringtone';
 
 export type NotificationPermissionState =
   | 'granted'
@@ -32,53 +33,7 @@ export async function requestAppNotifications(): Promise<NotificationPermissionS
 }
 
 export function playNotifySound(kind: 'message' | 'receipt' | 'call'): void {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    const now = ctx.currentTime;
-    if (kind === 'receipt') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(784, now);
-      osc.frequency.setValueAtTime(1046.5, now + 0.08);
-      gain.gain.setValueAtTime(0.06, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc.start(now);
-      osc.stop(now + 0.25);
-    } else if (kind === 'call') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(659.25, now);
-      osc.frequency.setValueAtTime(880, now + 0.14);
-      gain.gain.setValueAtTime(0.09, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-      osc.start(now);
-      osc.stop(now + 0.46);
-    } else {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, now);
-      osc.frequency.setValueAtTime(880, now + 0.07);
-      gain.gain.setValueAtTime(0.07, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc.start(now);
-      osc.stop(now + 0.24);
-    }
-
-    window.setTimeout(() => {
-      ctx.close().catch(() => {
-        // ignore close error
-      });
-    }, 600);
-  } catch {
-    // ignore audio autoplay restriction
-  }
+  playCustomizedNotifySound(kind);
 }
 
 export async function showSystemNotification(

@@ -4,7 +4,12 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LanguageProvider } from './utils/i18n.tsx';
+import { applyTypographyPreferences } from './utils/typography.ts';
+import { preloadCustomRingtone } from './utils/ringtone.ts';
 import './index.css';
+
+applyTypographyPreferences();
+void preloadCustomRingtone();
 
 const updateSW = registerSW({
   immediate: true,

@@ -35,6 +35,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     document.head.appendChild(ogUrlMeta);
   }
   ogUrlMeta.content = canonicalUrl;
+
+  document.addEventListener('dragstart', (event) => {
+    if (event.target instanceof HTMLImageElement) {
+      event.preventDefault();
+    }
+  });
+
+  document.addEventListener('contextmenu', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+    if (
+      target.closest('input, textarea, [contenteditable="true"]') ||
+      target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA'
+    ) {
+      return;
+    }
+    if (target instanceof HTMLImageElement || target instanceof HTMLVideoElement) {
+      event.preventDefault();
+    }
+  });
 }
 
 createRoot(document.getElementById('root')!).render(

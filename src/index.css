@@ -120,6 +120,10 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  img {
+    -webkit-user-drag: none;
+  }
 }
 
 .tabular-nums {

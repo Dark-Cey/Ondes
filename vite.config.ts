@@ -142,6 +142,14 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    build: {
+      sourcemap: false,
+      minify: 'esbuild' as const,
+    },
+    esbuild: {
+      drop: ['debugger'] as ('console' | 'debugger')[],
+      legalComments: 'none' as const,
+    },
     server: {
       hmr: process.env.DISABLE_HMR !== 'true',
       watch: process.env.DISABLE_HMR === 'true' ? null : {},

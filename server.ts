@@ -2239,7 +2239,73 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use((_req, res, next) => {
+
+  const configuredAllowedOrigins = new Set<string>();
+  for (const candidate of [
+    process.env.APP_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    ...(process.env.ALLOWED_ORIGINS?.split(',') ?? []),
+  ]) {
+    const trimmed = candidate?.trim();
+    if (!trimmed) continue;
+    try {
+      configuredAllowedOrigins.add(new URL(trimmed).origin.toLowerCase());
+    } catch {
+      // ignore invalid origin URL
+    }
+  }
+
+  const isAllowedOrigin = (
+    originHeader: string | undefined,
+    reqHostHeader: string | undefined
+  ): boolean => {
+    if (!originHeader) return true;
+    let parsedOrigin: URL;
+    try {
+      parsedOrigin = new URL(originHeader);
+    } catch {
+      return false;
+    }
+    const originNorm = parsedOrigin.origin.toLowerCase();
+    if (configuredAllowedOrigins.has(originNorm)) return true;
+    const hostClean = String(reqHostHeader ?? '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (hostClean && parsedOrigin.host.toLowerCase() === hostClean) {
+      return true;
+    }
+    return false;
+  };
+
+  const clonerUaRegex =
+    /(httrack|winhttrack|webcopier|sitesucker|teleport\s*pro|offline\s*explorer|cyotek|webcopy|webzip|wget\/|scrapy|libwww-perl|python-requests|python-urllib|aiohttp)/i;
+  const blockedSourcePathRegex =
+    /^\/(\.env|\.git|server\.ts|package\.json|package-lock\.json|tsconfig\.json|vite\.config\.ts|firebase\.json|firestore\.rules)|\.map$/i;
+
+  app.use((req, res, next) => {
+    const reqPath = req.path || '/';
+    const ua = String(req.headers['user-agent'] || '');
+
+    if (
+      reqPath !== '/api/health' &&
+      !reqPath.startsWith('/.well-known/') &&
+      clonerUaRegex.test(ua)
+    ) {
+      res.status(403).type('text/plain').send('Accès automatisé non autorisé.');
+      return;
+    }
+
+    if (
+      blockedSourcePathRegex.test(reqPath) ||
+      (process.env.NODE_ENV === 'production' &&
+        reqPath.startsWith('/src/') &&
+        !reqPath.startsWith('/src/assets/'))
+    ) {
+      res.status(404).type('text/plain').send('Introuvable.');
+      return;
+    }
+
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-DNS-Prefetch-Control', 'off');
     res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
@@ -2249,6 +2315,17 @@ async function startServer() {
       'camera=(self), microphone=(self), geolocation=()'
     );
     if (process.env.NODE_ENV === 'production') {
+      const hostHeader = String(
+        req.headers['x-forwarded-host'] || req.get('host') || ''
+      ).toLowerCase();
+      if (
+        hostHeader &&
+        !hostHeader.includes('run.app') &&
+        !hostHeader.startsWith('localhost') &&
+        !hostHeader.startsWith('127.0.0.1')
+      ) {
+        res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      }
       res.setHeader(
         'Strict-Transport-Security',
         'max-age=31536000; includeSubDomains'
@@ -2264,6 +2341,7 @@ async function startServer() {
           "media-src 'self' data: blob:",
           "connect-src 'self' wss: ws: https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.web.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.tiktok.com",
           "frame-src 'self' https://www.tiktok.com https://accounts.google.com https://*.firebaseapp.com https://*.web.app",
+          "frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
           "worker-src 'self' blob:",
           "object-src 'none'",
           "base-uri 'self'",
@@ -2279,6 +2357,22 @@ async function startServer() {
     if (pathOnly === '/health' || pathOnly === '/owner/stats') {
       next();
       return;
+    }
+
+    if (
+      req.method !== 'GET' &&
+      req.method !== 'HEAD' &&
+      req.method !== 'OPTIONS' &&
+      pathOnly !== '/share-target'
+    ) {
+      const reqOrigin = req.get('origin');
+      const reqHost = String(
+        req.headers['x-forwarded-host'] || req.get('host') || ''
+      );
+      if (!isAllowedOrigin(reqOrigin, reqHost)) {
+        res.status(403).json({ error: 'Origine non autorisée.' });
+        return;
+      }
     }
 
     const ip = getClientIp(req);
@@ -8337,6 +8431,20 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
     maxPayload: 256 * 1024,
   });
   wss.on('connection', (ws, req) => {
+    if (process.env.NODE_ENV === 'production') {
+      const wsOrigin = req.headers.origin;
+      const wsHost = String(
+        req.headers['x-forwarded-host'] || req.headers.host || ''
+      );
+      if (!isAllowedOrigin(wsOrigin, wsHost)) {
+        try {
+          ws.close(1008, 'Origine non autorisée');
+        } catch {
+          // ignore close error
+        }
+        return;
+      }
+    }
     const clientIp = extractClientIpFromHeaders(
       req.headers['x-forwarded-for'],
       req.socket?.remoteAddress

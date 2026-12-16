@@ -169,6 +169,7 @@ export interface ChatMessage {
   reactions?: Record<string, string[]>;
   replyTo?: ReplyQuote;
   isSecret?: boolean;
+  forwarded?: boolean;
   selfDestructSec?: number;
   expiresAt?: number;
   voiceEffect?: VoiceEffect;
@@ -236,6 +237,7 @@ export interface MessageCapsulePayload {
   attachmentSize?: number;
   replyTo?: ReplyQuote;
   isSecret?: boolean;
+  forwarded?: boolean;
   selfDestructSec?: number;
   voiceEffect?: VoiceEffect;
   poll?: PollData;

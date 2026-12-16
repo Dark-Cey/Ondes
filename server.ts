@@ -35,6 +35,7 @@ interface RelayMessage {
   attachmentSize?: number;
   replyTo?: { id: string; senderName: string; preview: string };
   isSecret?: boolean;
+  forwarded?: boolean;
   selfDestructSec?: number;
   voiceEffect?: 'normal' | 'deep' | 'high' | 'radio' | 'echo';
   reactionEvent?: { targetMessageId: string; emoji: string };
@@ -5160,6 +5161,7 @@ async function startServer() {
             }
           : undefined,
       isSecret: Boolean(body.isSecret),
+      forwarded: Boolean(body.forwarded),
       selfDestructSec,
       expiresAt:
         selfDestructSec && !Boolean(body.isSecret) && !Boolean(body.encrypted)

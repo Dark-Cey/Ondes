@@ -4,7 +4,10 @@ import {
   BarChart3,
   Check,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Copy,
   CornerUpLeft,
   Download,
   Eye,
@@ -13,6 +16,7 @@ import {
   FileText,
   Film,
   Flame,
+  Forward,
   Image as ImageIcon,
   KeyRound,
   Lock,
@@ -25,6 +29,7 @@ import {
   SmilePlus,
   Trash2,
 } from 'lucide-react';
+import { useI18n } from '../utils/i18n';
 import type { ChatMessage } from '../types/messaging';
 import {
   dataUrlToBlob,
@@ -57,10 +62,38 @@ interface MessageBubbleProps {
   onStartSelfDestruct?: (message: ChatMessage) => void;
   onVotePoll?: (message: ChatMessage, optionId: string) => void;
   onEdit?: (message: ChatMessage) => void;
+  onForward?: (message: ChatMessage) => void;
   onDeleteForEveryone?: (message: ChatMessage) => void;
 }
 
 const QUICK_REACTIONS = ['❤️', '🔥', '😂', '👍', '😮'];
+const LONG_MESSAGE_CHAR_THRESHOLD = 340;
+const LONG_MESSAGE_LINE_THRESHOLD = 7;
+
+function getCollapsedTextPreview(text: string): {
+  isLong: boolean;
+  preview: string;
+} {
+  const lines = text.split('\n');
+  const exceedsLines = lines.length > LONG_MESSAGE_LINE_THRESHOLD;
+  const exceedsChars = text.length > LONG_MESSAGE_CHAR_THRESHOLD;
+  if (!exceedsLines && !exceedsChars) {
+    return { isLong: false, preview: text };
+  }
+
+  let candidate = exceedsLines ? lines.slice(0, 6).join('\n') : text;
+  if (candidate.length > LONG_MESSAGE_CHAR_THRESHOLD) {
+    const slice = candidate.slice(0, LONG_MESSAGE_CHAR_THRESHOLD - 15);
+    const lastSpace = slice.lastIndexOf(' ');
+    const lastNewline = slice.lastIndexOf('\n');
+    const breakAt = Math.max(lastSpace, lastNewline);
+    candidate = breakAt > 200 ? slice.slice(0, breakAt) : slice;
+  }
+  return {
+    isLong: true,
+    preview: `${candidate.trimEnd()}…`,
+  };
+}
 
 function renderHighlightedText(text: string, query?: string): React.ReactNode {
   const clean = (query ?? '').trim();
@@ -101,8 +134,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onStartSelfDestruct,
   onVotePoll,
   onEdit,
+  onForward,
   onDeleteForEveryone,
 }) => {
+  const { t } = useI18n();
   const isOutgoing = message.direction === 'outgoing';
   const [passInput, setPassInput] = useState('');
   const [unlockError, setUnlockError] = useState(false);
@@ -114,9 +149,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const [ecoRevealed, setEcoRevealed] = useState(false);
   const [deletedRevealed, setDeletedRevealed] = useState(false);
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
+  const [expandedText, setExpandedText] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setEcoRevealed(false);
+    setExpandedText(false);
   }, [message.id, ecoMode]);
 
   const hasSafeAttachment = Boolean(
@@ -313,6 +351,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           >
             <Pin className="h-3 w-3 shrink-0" />
             <span>Message épinglé</span>
+          </div>
+        )}
+        {message.forwarded && !message.deletedForEveryone && (
+          <div
+            className={`mb-1 flex items-center gap-1 text-[11px] italic ${
+              isOutgoing
+                ? 'text-teal-100/85'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <Forward className="h-3 w-3 shrink-0" />
+            <span>{t('msg.forwarded')}</span>
           </div>
         )}
         {isGroup && !isOutgoing && (
@@ -792,11 +842,48 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 );
               })()
             ) : (
-              message.text && (
-                <p className="whitespace-pre-wrap break-words">
-                  {renderHighlightedText(message.text, searchQuery)}
-                </p>
-              )
+              message.text &&
+              (() => {
+                const { isLong, preview } = getCollapsedTextPreview(message.text);
+                const queryClean = (searchQuery ?? '').trim().toLowerCase();
+                const hasHiddenSearchMatch =
+                  isLong &&
+                  Boolean(queryClean) &&
+                  message.text.toLowerCase().includes(queryClean) &&
+                  !preview.toLowerCase().includes(queryClean);
+                const isShowingFull = !isLong || expandedText || hasHiddenSearchMatch;
+                const displayText = isShowingFull ? message.text : preview;
+                return (
+                  <div className="space-y-1.5">
+                    <p className="whitespace-pre-wrap break-words">
+                      {renderHighlightedText(displayText, searchQuery)}
+                    </p>
+                    {isLong && (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedText((v) => !v)}
+                        className={`inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold underline-offset-2 hover:underline ${
+                          isOutgoing
+                            ? 'text-teal-100 hover:text-white'
+                            : 'text-teal-700 dark:text-teal-400'
+                        }`}
+                      >
+                        {isShowingFull ? (
+                          <>
+                            <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                            <span>{t('msg.see_less')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                            <span>{t('msg.see_more')}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()
             )}
           </>
         )}
@@ -939,6 +1026,69 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               )}
             </button>
           )}
+          {!message.lockedCipher &&
+            (Boolean(message.text?.trim()) || Boolean(message.poll)) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const textToCopy =
+                    message.text?.trim() ||
+                    (message.poll
+                      ? `📊 ${message.poll.question}\n${message.poll.options
+                          .map((o) => `- ${o.label}`)
+                          .join('\n')}`
+                      : '');
+                  if (!textToCopy) return;
+                  try {
+                    if (navigator.clipboard?.writeText) {
+                      await navigator.clipboard.writeText(textToCopy);
+                    } else {
+                      const ta = document.createElement('textarea');
+                      ta.value = textToCopy;
+                      ta.style.position = 'fixed';
+                      ta.style.opacity = '0';
+                      document.body.appendChild(ta);
+                      ta.select();
+                      document.execCommand('copy');
+                      document.body.removeChild(ta);
+                    }
+                    setCopied(true);
+                    window.setTimeout(() => setCopied(false), 1800);
+                  } catch {
+                    // ignore clipboard restrictions
+                  }
+                }}
+                className="inline-flex min-h-[28px] items-center gap-1 hover:text-teal-700 dark:hover:text-teal-400 transition-colors"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3 w-3 text-teal-600 dark:text-teal-400" />
+                    <span className="text-teal-700 dark:text-teal-400 font-medium">
+                      {t('msg.copied')}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>{t('msg.copy')}</span>
+                  </>
+                )}
+              </button>
+            )}
+          {onForward &&
+            !message.lockedCipher &&
+            (Boolean(message.text?.trim()) ||
+              Boolean(message.attachmentData) ||
+              Boolean(message.poll)) && (
+              <button
+                type="button"
+                onClick={() => onForward(message)}
+                className="inline-flex min-h-[28px] items-center gap-1 hover:text-teal-700 dark:hover:text-teal-400 transition-colors"
+              >
+                <Forward className="h-3 w-3" />
+                <span>{t('msg.forward')}</span>
+              </button>
+            )}
           {isOutgoing && onEdit && !message.lockedCipher && !message.poll && (
             <button
               type="button"

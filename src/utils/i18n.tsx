@@ -302,6 +302,21 @@ const FR_TRANSLATIONS = {
   'ringtone.err_too_large': 'Fichier trop volumineux (max 6 Mo).',
   'ringtone.err_invalid': 'Format audio non pris en charge par ce navigateur.',
   'ringtone.err_storage': 'Impossible de sauvegarder ce fichier audio.',
+
+  // Message actions (copy, forward, expand)
+  'msg.copy': 'Copier',
+  'msg.copied': 'Copié',
+  'msg.forward': 'Transférer',
+  'msg.forwarded': 'Transféré',
+  'msg.see_more': 'Voir plus',
+  'msg.see_less': 'Voir moins',
+  'forward.title': 'Transférer le message',
+  'forward.search_placeholder': 'Rechercher un contact ou groupe…',
+  'forward.empty': 'Aucune discussion trouvée.',
+  'forward.send_btn': 'Transférer ({count})',
+  'forward.select_hint': 'Sélectionnez une ou plusieurs discussions',
+  'forward.sent_one': 'Message transféré à {name}.',
+  'forward.sent_many': 'Message transféré à {count} discussions.',
 } as const;
 
 export type TranslationKey = keyof typeof FR_TRANSLATIONS;
@@ -555,6 +570,20 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'ringtone.err_too_large': 'File is too large (max 6 MB).',
   'ringtone.err_invalid': 'Audio format not supported by this browser.',
   'ringtone.err_storage': 'Could not save this audio file.',
+
+  'msg.copy': 'Copy',
+  'msg.copied': 'Copied',
+  'msg.forward': 'Forward',
+  'msg.forwarded': 'Forwarded',
+  'msg.see_more': 'See more',
+  'msg.see_less': 'See less',
+  'forward.title': 'Forward message',
+  'forward.search_placeholder': 'Search a contact or group…',
+  'forward.empty': 'No conversation found.',
+  'forward.send_btn': 'Forward ({count})',
+  'forward.select_hint': 'Select one or more conversations',
+  'forward.sent_one': 'Message forwarded to {name}.',
+  'forward.sent_many': 'Message forwarded to {count} conversations.',
 };
 
 const DE_TRANSLATIONS: Record<TranslationKey, string> = {
@@ -806,6 +835,20 @@ const DE_TRANSLATIONS: Record<TranslationKey, string> = {
   'ringtone.err_too_large': 'Datei zu groß (max. 6 MB).',
   'ringtone.err_invalid': 'Dieses Audioformat wird vom Browser nicht unterstützt.',
   'ringtone.err_storage': 'Audiodatei konnte nicht gespeichert werden.',
+
+  'msg.copy': 'Kopieren',
+  'msg.copied': 'Kopiert',
+  'msg.forward': 'Weiterleiten',
+  'msg.forwarded': 'Weitergeleitet',
+  'msg.see_more': 'Mehr anzeigen',
+  'msg.see_less': 'Weniger anzeigen',
+  'forward.title': 'Nachricht weiterleiten',
+  'forward.search_placeholder': 'Kontakt oder Gruppe suchen…',
+  'forward.empty': 'Keine Unterhaltung gefunden.',
+  'forward.send_btn': 'Weiterleiten ({count})',
+  'forward.select_hint': 'Wählen Sie einen oder mehrere Chats',
+  'forward.sent_one': 'Nachricht an {name} weitergeleitet.',
+  'forward.sent_many': 'Nachricht an {count} Chats weitergeleitet.',
 };
 
 const ZH_TRANSLATIONS: Record<TranslationKey, string> = {
@@ -1057,6 +1100,20 @@ const ZH_TRANSLATIONS: Record<TranslationKey, string> = {
   'ringtone.err_too_large': '文件过大（最大 6 MB）。',
   'ringtone.err_invalid': '当前浏览器不支持该音频格式。',
   'ringtone.err_storage': '无法保存此音频文件。',
+
+  'msg.copy': '复制',
+  'msg.copied': '已复制',
+  'msg.forward': '转发',
+  'msg.forwarded': '已转发',
+  'msg.see_more': '展开全文',
+  'msg.see_less': '收起',
+  'forward.title': '转发消息',
+  'forward.search_placeholder': '搜索联系人或群聊…',
+  'forward.empty': '未找到任何对话。',
+  'forward.send_btn': '转发 ({count})',
+  'forward.select_hint': '选择一个或多个对话',
+  'forward.sent_one': '已转发给 {name}。',
+  'forward.sent_many': '已转发至 {count} 个对话。',
 };
 
 const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {

@@ -200,6 +200,7 @@ import { WelcomeGuideModal } from './components/WelcomeGuideModal';
 import { UsernameSetupGate } from './components/UsernameSetupGate';
 import { PollCreateModal } from './components/PollCreateModal';
 import { CallsHistoryView } from './components/CallsHistoryView';
+import { ForwardMessageModal } from './components/ForwardMessageModal';
 
 const PENDING_USERNAME_CODE_KEY = 'ondes_pending_username_code_v1';
 const CHAT_DRAFTS_STORAGE_KEY = 'ondes_chat_drafts_v1';
@@ -290,6 +291,7 @@ interface EncryptedBundle {
   attachmentSize?: number;
   replyTo?: ReplyQuote;
   isSecret?: boolean;
+  forwarded?: boolean;
   selfDestructSec?: number;
   voiceEffect?: VoiceEffect;
   poll?: PollData;
@@ -409,6 +411,7 @@ function parseDecryptedContent(plain: string): {
   attachmentSize?: number;
   replyTo?: ReplyQuote;
   isSecret?: boolean;
+  forwarded?: boolean;
   selfDestructSec?: number;
   voiceEffect?: VoiceEffect;
   poll?: PollData;
@@ -426,6 +429,7 @@ function parseDecryptedContent(plain: string): {
           attachmentSize: parsed.attachmentSize,
           replyTo: parsed.replyTo,
           isSecret: parsed.isSecret,
+          forwarded: parsed.forwarded,
           selfDestructSec: parsed.selfDestructSec,
           voiceEffect: parsed.voiceEffect,
           poll: parsed.poll,
@@ -637,6 +641,8 @@ export default function App() {
   const [focusInvitationsNonce, setFocusInvitationsNonce] = useState(0);
   const [urgentNotice, setUrgentNotice] =
     useState<UrgentAnnouncementNotice | null>(null);
+  const [forwardingMessage, setForwardingMessage] =
+    useState<ChatMessage | null>(null);
 
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -1875,6 +1881,7 @@ export default function App() {
         let attachmentSize = payload.attachmentSize;
         let replyTo = payload.replyTo;
         let isSecret = payload.isSecret;
+        let forwarded = payload.forwarded;
         let selfDestructSec = payload.selfDestructSec;
         let voiceEffect = payload.voiceEffect;
         let poll = payload.poll;
@@ -1900,6 +1907,7 @@ export default function App() {
               }
               if (parsed.replyTo) replyTo = parsed.replyTo;
               if (parsed.isSecret !== undefined) isSecret = parsed.isSecret;
+              if (parsed.forwarded !== undefined) forwarded = parsed.forwarded;
               if (parsed.selfDestructSec !== undefined) {
                 selfDestructSec = parsed.selfDestructSec;
               }
@@ -1966,6 +1974,7 @@ export default function App() {
           attachmentSize,
           replyTo,
           isSecret,
+          forwarded,
           selfDestructSec,
           expiresAt:
             selfDestructSec && !isSecret && !lockedCipher
@@ -3142,6 +3151,7 @@ export default function App() {
                 attachmentSize: m.attachmentSize,
                 replyTo: m.replyTo,
                 isSecret: m.isSecret,
+                forwarded: m.forwarded,
                 selfDestructSec: m.selfDestructSec,
                 voiceEffect: m.voiceEffect,
                 reactionEvent: m.reactionEvent,
@@ -3498,6 +3508,7 @@ export default function App() {
                   msg.attachmentData ||
                     msg.replyTo ||
                     msg.isSecret ||
+                    msg.forwarded ||
                     msg.selfDestructSec ||
                     msg.voiceEffect ||
                     msg.poll
@@ -3517,6 +3528,7 @@ export default function App() {
                         attachmentSize: msg.attachmentSize,
                         replyTo: msg.replyTo,
                         isSecret: msg.isSecret,
+                        forwarded: msg.forwarded,
                         selfDestructSec: msg.selfDestructSec,
                         voiceEffect: msg.voiceEffect,
                         poll: msg.poll,
@@ -3559,6 +3571,9 @@ export default function App() {
                     isSecret: encryptedPayload.encrypted
                       ? undefined
                       : msg.isSecret,
+                    forwarded: encryptedPayload.encrypted
+                      ? undefined
+                      : msg.forwarded,
                     selfDestructSec: encryptedPayload.encrypted
                       ? undefined
                       : msg.selfDestructSec,
@@ -3655,6 +3670,7 @@ export default function App() {
               attachmentSize?: number;
               replyTo?: ReplyQuote;
               isSecret?: boolean;
+              forwarded?: boolean;
               selfDestructSec?: number;
               voiceEffect?: VoiceEffect;
               reactionEvent?: { targetMessageId: string; emoji: string };
@@ -3704,6 +3720,7 @@ export default function App() {
                 attachmentSize: item.attachmentSize,
                 replyTo: item.replyTo,
                 isSecret: item.isSecret,
+                forwarded: item.forwarded,
                 selfDestructSec: item.selfDestructSec,
                 voiceEffect: item.voiceEffect,
                 reactionEvent: item.reactionEvent,
@@ -4503,6 +4520,7 @@ export default function App() {
     attachment?: DraftAttachment | null;
     poll?: PollData;
     isSecret?: boolean;
+    forwarded?: boolean;
     selfDestructSec?: number;
     clearComposer?: boolean;
   }) => {
@@ -4515,6 +4533,7 @@ export default function App() {
       attachment = null,
       poll,
       isSecret = false,
+      forwarded = false,
       selfDestructSec,
       clearComposer = false,
     } = params;
@@ -4555,6 +4574,7 @@ export default function App() {
       attachmentSize: attachment?.size,
       replyTo: replyQuote,
       isSecret,
+      forwarded: forwarded || undefined,
       selfDestructSec,
       expiresAt: selfDestructSec ? now + selfDestructSec * 1000 : undefined,
       voiceEffect: attachment?.voiceEffect,
@@ -4656,6 +4676,7 @@ export default function App() {
       attachmentSize: msg.attachmentSize,
       replyTo: msg.replyTo,
       isSecret: msg.isSecret,
+      forwarded: msg.forwarded,
       selfDestructSec: msg.selfDestructSec,
       voiceEffect: msg.voiceEffect,
       poll: msg.poll,
@@ -4670,6 +4691,7 @@ export default function App() {
       msg.attachmentData ||
         msg.replyTo ||
         msg.isSecret ||
+        msg.forwarded ||
         msg.selfDestructSec ||
         msg.voiceEffect ||
         msg.poll
@@ -4686,6 +4708,7 @@ export default function App() {
             attachmentSize: msg.attachmentSize,
             replyTo: msg.replyTo,
             isSecret: msg.isSecret,
+            forwarded: msg.forwarded,
             selfDestructSec: msg.selfDestructSec,
             voiceEffect: msg.voiceEffect,
             poll: msg.poll,
@@ -4773,6 +4796,7 @@ export default function App() {
               : wirePayload.attachmentSize,
             replyTo: wirePayload.encrypted ? undefined : wirePayload.replyTo,
             isSecret: wirePayload.encrypted ? undefined : wirePayload.isSecret,
+            forwarded: wirePayload.encrypted ? undefined : wirePayload.forwarded,
             selfDestructSec: wirePayload.encrypted
               ? undefined
               : wirePayload.selfDestructSec,
@@ -4868,6 +4892,54 @@ export default function App() {
       poll,
       clearComposer: false,
     });
+  };
+
+  const handleConfirmForward = async (targets: Contact[]) => {
+    if (!forwardingMessage || targets.length === 0) return;
+    const msgToForward = forwardingMessage;
+    const attachment: DraftAttachment | null =
+      msgToForward.attachmentData && msgToForward.attachmentType
+        ? {
+            type: msgToForward.attachmentType,
+            data: msgToForward.attachmentData,
+            name: msgToForward.attachmentName || 'fichier',
+            mime: msgToForward.attachmentMime || '',
+            size: msgToForward.attachmentSize || 0,
+            voiceEffect: msgToForward.voiceEffect,
+          }
+        : null;
+    const forwardedPoll: PollData | undefined = msgToForward.poll
+      ? {
+          question: msgToForward.poll.question,
+          allowMultiple: msgToForward.poll.allowMultiple,
+          options: msgToForward.poll.options.map((o) => ({
+            id: o.id,
+            label: o.label,
+            votes: [],
+          })),
+        }
+      : undefined;
+
+    for (const target of targets) {
+      await dispatchOutgoingMessage({
+        targetContact: target,
+        text: msgToForward.text,
+        mode: 'standard',
+        attachment,
+        poll: forwardedPoll,
+        forwarded: true,
+        clearComposer: false,
+      });
+    }
+
+    setForwardingMessage(null);
+    if (targets.length === 1) {
+      setSelectedContactId(targets[0].id);
+      setActiveTab('chats');
+      showNotice(t('forward.sent_one', { name: targets[0].name }));
+    } else {
+      showNotice(t('forward.sent_many', { count: targets.length }));
+    }
   };
 
   const handleReplyToStatus = async (status: StatusItem, text: string) => {
@@ -8018,6 +8090,7 @@ export default function App() {
         attachmentSize: parsed.attachmentSize ?? msg.attachmentSize,
         replyTo: parsed.replyTo ?? msg.replyTo,
         isSecret: parsed.isSecret ?? msg.isSecret,
+        forwarded: parsed.forwarded ?? msg.forwarded,
         selfDestructSec: parsed.selfDestructSec ?? msg.selfDestructSec,
         voiceEffect: parsed.voiceEffect ?? msg.voiceEffect,
         poll: parsed.poll ?? msg.poll,
@@ -10048,6 +10121,7 @@ export default function App() {
                               onStartSelfDestruct={handleStartSelfDestruct}
                               onVotePoll={handleVotePoll}
                               onEdit={handleStartEditMessage}
+                              onForward={(m) => setForwardingMessage(m)}
                               onDeleteForEveryone={handleDeleteMessageForEveryone}
                             />
                           </React.Fragment>
@@ -10793,6 +10867,16 @@ export default function App() {
             setFocusProfileUsername(false);
             setShowProfileModal(false);
           }}
+        />
+      )}
+
+      {forwardingMessage && (
+        <ForwardMessageModal
+          message={forwardingMessage}
+          contacts={contacts}
+          currentContactId={selectedContactId}
+          onConfirm={handleConfirmForward}
+          onClose={() => setForwardingMessage(null)}
         />
       )}
 

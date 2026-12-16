@@ -1097,7 +1097,7 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                      Suggestions pour vous ({suggestedUsers.length})
+                      Suggestions pour vous
                     </h2>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       Tous les membres Ondes à ajouter à votre répertoire
@@ -1110,9 +1110,7 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
                     >
                       <span>
-                        {showAllSuggestions
-                          ? 'Réduire'
-                          : `Voir tout (${suggestedUsers.length})`}
+                        {showAllSuggestions ? 'Réduire' : 'Voir tout'}
                       </span>
                       {showAllSuggestions ? (
                         <ChevronUp className="h-3.5 w-3.5" />
@@ -1344,7 +1342,7 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
             ) : (
               <div className="space-y-2.5">
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 px-1">
-                  Tous les membres Ondes ({filteredUsers.length})
+                  Tous les membres Ondes
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {filteredUsers.map((user) => {

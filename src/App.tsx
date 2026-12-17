@@ -14,7 +14,9 @@ import {
   CornerUpLeft,
   Crown,
   EyeOff,
+  FileArchive,
   FileAudio,
+  FileSpreadsheet,
   FileText,
   Film,
   Flame,
@@ -24,11 +26,13 @@ import {
   MessageSquare,
   MoreVertical,
   Palette,
+  Paperclip,
   Pencil,
   Phone,
   Pin,
   PinOff,
   Plus,
+  Presentation,
   QrCode,
   Radio,
   RefreshCw,
@@ -142,6 +146,7 @@ import {
   fileToAttachment,
   formatBytes,
   formatEphemeralDurationLabel,
+  inferDocumentMeta,
   isPlaceholderOndesName,
   isSafeAttachmentDataUrl,
   normalizeAccountName,
@@ -532,6 +537,7 @@ export default function App() {
   const [showThemePicker, setShowThemePicker] = useState(false);
   const [showThreadMenu, setShowThreadMenu] = useState(false);
   const [showComposerTools, setShowComposerTools] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showThreadSearch, setShowThreadSearch] = useState(false);
   const [threadSearchQuery, setThreadSearchQuery] = useState('');
@@ -548,6 +554,7 @@ export default function App() {
     setShowThreadMenu(false);
     setShowThemePicker(false);
     setShowComposerTools(false);
+    setIsDraggingFile(false);
     setShowEmojiPicker(false);
     setShowThreadSearch(false);
     setThreadSearchQuery('');
@@ -8470,10 +8477,7 @@ export default function App() {
     }
   };
 
-  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const attachFileObject = async (file: File) => {
     try {
       const attachment = await fileToAttachment(file, { ecoMode });
       if (!isSafeAttachmentDataUrl(attachment.data)) {
@@ -8486,6 +8490,13 @@ export default function App() {
         err instanceof Error ? err.message : "Erreur lors de l'import du fichier."
       );
     }
+  };
+
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await attachFileObject(file);
   };
 
   const handleAudioRecorded = (result: RecordedAudioResult) => {
@@ -10021,7 +10032,45 @@ export default function App() {
               )}
 
               {/* Message Feed */}
-              <div className="relative flex-1 min-h-0 flex flex-col">
+              <div
+                onDragOver={(e) => {
+                  if (e.dataTransfer?.types?.includes('Files')) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'copy';
+                    if (!isDraggingFile) setIsDraggingFile(true);
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (
+                    e.currentTarget === e.target ||
+                    !e.currentTarget.contains(e.relatedTarget as Node | null)
+                  ) {
+                    setIsDraggingFile(false);
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingFile(false);
+                  const droppedFile = e.dataTransfer?.files?.[0];
+                  if (droppedFile && !editingMessage) {
+                    void attachFileObject(droppedFile);
+                  }
+                }}
+                className="relative flex-1 min-h-0 flex flex-col"
+              >
+                {isDraggingFile && (
+                  <div className="pointer-events-none absolute inset-3 z-30 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-teal-500 bg-teal-50/90 dark:bg-teal-950/85 backdrop-blur-xs text-center p-6">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-700 text-white shadow-sm">
+                      <Upload className="h-6 w-6" />
+                    </div>
+                    <p className="text-sm font-semibold text-teal-950 dark:text-teal-100">
+                      Déposez votre fichier pour l’envoyer à {selectedContact.name}
+                    </p>
+                    <p className="text-xs text-teal-800/80 dark:text-teal-300/80">
+                      PDF, ZIP, RAR, Word, Excel / Classeurs, PowerPoint, CSV, Images, Vidéos… (max 14 Mo)
+                    </p>
+                  </div>
+                )}
                 <div
                   ref={chatScrollRef}
                   onScroll={handleChatScroll}
@@ -10280,16 +10329,50 @@ export default function App() {
                             <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400 shrink-0">
                               <FileAudio className="h-5 w-5" />
                             </div>
-                          ) : (
-                            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400 shrink-0">
-                              <FileText className="h-5 w-5" />
-                            </div>
-                          )}
+                          ) : (() => {
+                            const draftMeta = inferDocumentMeta(
+                              draftAttachment.name,
+                              draftAttachment.mime
+                            );
+                            const DraftDocIcon =
+                              draftMeta.category === 'sheet'
+                                ? FileSpreadsheet
+                                : draftMeta.category === 'archive'
+                                ? FileArchive
+                                : draftMeta.category === 'slide'
+                                ? Presentation
+                                : FileText;
+                            return (
+                              <div
+                                className={`flex h-10 w-10 items-center justify-center rounded-lg shrink-0 ${draftMeta.iconBgClass}`}
+                              >
+                                <DraftDocIcon className="h-5 w-5" />
+                              </div>
+                            );
+                          })()}
                           <div className="min-w-0">
-                            <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                              {draftAttachment.name}
-                            </p>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {draftAttachment.type === 'file' && (() => {
+                                const draftMeta = inferDocumentMeta(
+                                  draftAttachment.name,
+                                  draftAttachment.mime
+                                );
+                                return (
+                                  <span
+                                    className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${draftMeta.badgeClass}`}
+                                  >
+                                    {draftMeta.badge}
+                                  </span>
+                                );
+                              })()}
+                              <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                                {draftAttachment.name}
+                              </p>
+                            </div>
                             <p className="text-[11px] text-slate-500 tabular-nums">
+                              {draftAttachment.type === 'file'
+                                ? `${inferDocumentMeta(draftAttachment.name, draftAttachment.mime).categoryLabel} · `
+                                : ''}
                               {formatBytes(draftAttachment.size)}
                             </p>
                           </div>
@@ -10412,6 +10495,14 @@ export default function App() {
                         rows={1}
                         value={draftText}
                         onChange={(e) => handleDraftTextChange(e.target.value)}
+                        onPaste={(e) => {
+                          if (editingMessage) return;
+                          const pastedFile = e.clipboardData?.files?.[0];
+                          if (pastedFile) {
+                            e.preventDefault();
+                            void attachFileObject(pastedFile);
+                          }
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && !e.shiftKey) {
                             e.preventDefault();
@@ -10489,6 +10580,19 @@ export default function App() {
                               strokeWidth={2.2}
                             />
                           </button>
+
+                          <label
+                            title="Joindre un document, PDF, ZIP ou classeur (40+ formats)"
+                            aria-label="Joindre un document ou fichier"
+                            className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 sm:border-transparent bg-white dark:bg-slate-900 sm:bg-transparent dark:sm:bg-transparent text-slate-700 dark:text-slate-200 hover:bg-slate-50 sm:hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 transition-colors"
+                          >
+                            <Paperclip className="h-[19px] w-[19px]" strokeWidth={2.1} />
+                            <input
+                              type="file"
+                              onChange={handleFilePick}
+                              className="hidden"
+                            />
+                          </label>
 
                           <label
                             title="Joindre une photo ou une vidéo"

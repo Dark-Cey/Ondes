@@ -2,17 +2,21 @@ import React, { useMemo, useState } from 'react';
 import {
   BarChart3,
   Check,
+  FileArchive,
   FileAudio,
+  FileSpreadsheet,
   FileText,
   Film,
   Forward,
   Image as ImageIcon,
+  Presentation,
   Search,
   Send,
   Users,
   X,
 } from 'lucide-react';
 import type { ChatMessage, Contact } from '../types/messaging';
+import { inferDocumentMeta } from '../utils/fileHelpers';
 import { useI18n } from '../utils/i18n';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -124,9 +128,30 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
               <Film className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0 mt-0.5" />
             ) : message.attachmentType === 'audio' ? (
               <FileAudio className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0 mt-0.5" />
-            ) : message.attachmentType === 'file' ? (
-              <FileText className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0 mt-0.5" />
-            ) : (
+            ) : message.attachmentType === 'file' ? (() => {
+              const meta = inferDocumentMeta(
+                message.attachmentName,
+                message.attachmentMime
+              );
+              const Icon =
+                meta.category === 'sheet'
+                  ? FileSpreadsheet
+                  : meta.category === 'archive'
+                  ? FileArchive
+                  : meta.category === 'slide'
+                  ? Presentation
+                  : FileText;
+              return (
+                <div className="flex items-center gap-1.5 shrink-0 mt-0.5">
+                  <Icon className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                  <span
+                    className={`inline-flex items-center rounded border px-1 py-0.2 text-[9px] font-bold ${meta.badgeClass}`}
+                  >
+                    {meta.badge}
+                  </span>
+                </div>
+              );
+            })() : (
               <Forward className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0 mt-0.5" />
             )}
             <p className="line-clamp-2 flex-1 break-words leading-relaxed">

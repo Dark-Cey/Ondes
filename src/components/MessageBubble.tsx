@@ -12,7 +12,9 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileArchive,
   FileAudio,
+  FileSpreadsheet,
   FileText,
   Film,
   Flame,
@@ -24,6 +26,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Presentation,
   QrCode,
   Radio,
   SmilePlus,
@@ -37,6 +40,7 @@ import {
   formatBytes,
   formatRemainingEphemeral,
   inferAudioMime,
+  inferDocumentMeta,
   inferVideoMime,
   isSafeAttachmentDataUrl,
 } from '../utils/fileHelpers';
@@ -318,6 +322,15 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       : message.attachmentType === 'image'
       ? 'image.jpg'
       : 'document');
+  const docMeta = inferDocumentMeta(attachmentFileName, effectiveMime);
+  const DocCategoryIcon =
+    docMeta.category === 'sheet'
+      ? FileSpreadsheet
+      : docMeta.category === 'archive'
+      ? FileArchive
+      : docMeta.category === 'slide'
+      ? Presentation
+      : FileText;
 
   const isBlurredSecret = Boolean(
     message.isSecret && !secretRevealed && !message.lockedCipher
@@ -665,27 +678,40 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               >
                 <div className="flex items-start gap-2.5">
                   <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
                       isOutgoing
                         ? 'bg-teal-600/50 text-white'
-                        : 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400'
+                        : docMeta.iconBgClass
                     }`}
                   >
-                    <FileText className="h-4 w-4" />
+                    <DocCategoryIcon className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-semibold">
-                      {attachmentFileName}
-                    </p>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${
+                          isOutgoing
+                            ? 'border-white/25 bg-white/15 text-white'
+                            : docMeta.badgeClass
+                        }`}
+                      >
+                        {docMeta.badge}
+                      </span>
+                      <p className="truncate text-xs font-semibold">
+                        {attachmentFileName}
+                      </p>
+                    </div>
                     <p
-                      className={`text-[11px] tabular-nums ${
+                      className={`mt-0.5 text-[11px] tabular-nums ${
                         isOutgoing
                           ? 'text-teal-100/80'
                           : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
-                      {formatBytes(message.attachmentSize)}
-                      {effectiveMime ? ` · ${effectiveMime}` : ''}
+                      {docMeta.categoryLabel}
+                      {message.attachmentSize
+                        ? ` · ${formatBytes(message.attachmentSize)}`
+                        : ''}
                     </p>
                   </div>
                 </div>
@@ -700,7 +726,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     }`}
                   >
                     <Eye className="h-3.5 w-3.5" />
-                    <span>Lire</span>
+                    <span>Aperçu</span>
                   </button>
                   {mediaBlobUrl && (
                     <a

@@ -1,18 +1,24 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   Brush,
+  ChevronDown,
+  ChevronUp,
   EyeOff,
+  FileText,
   Film,
   Flame,
   Image as ImageIcon,
-  Paperclip,
   QrCode,
   X,
 } from 'lucide-react';
 
 import type { EphemeralDurationSec } from '../types/messaging';
-import { formatEphemeralDurationLabel } from '../utils/fileHelpers';
+import {
+  DOCUMENT_FORMAT_GROUPS,
+  DOCUMENT_FORMAT_LIST,
+  formatEphemeralDurationLabel,
+} from '../utils/fileHelpers';
 
 interface ComposerToolsPopoverProps {
   anchorRef?: React.RefObject<HTMLElement | null>;
@@ -53,6 +59,7 @@ export const ComposerToolsPopover: React.FC<ComposerToolsPopoverProps> = ({
   onClose,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [showFormats, setShowFormats] = useState(false);
 
   useEffect(() => {
     const handlePointerDown = (e: PointerEvent) => {
@@ -84,7 +91,7 @@ export const ComposerToolsPopover: React.FC<ComposerToolsPopoverProps> = ({
       ref={containerRef}
       role="dialog"
       aria-label="Options du message"
-      className="absolute bottom-full left-0 right-0 sm:right-auto sm:w-[348px] mb-2 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl shadow-slate-900/15 dark:shadow-black/50 overflow-hidden"
+      className="absolute bottom-full left-0 right-0 sm:right-auto sm:w-[368px] mb-2 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl shadow-slate-900/15 dark:shadow-black/50 overflow-hidden"
     >
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5">
         <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -102,6 +109,28 @@ export const ComposerToolsPopover: React.FC<ComposerToolsPopoverProps> = ({
 
       <div className="p-2.5 grid grid-cols-2 gap-2">
         <label
+          className={`${tileBaseClass} col-span-2 cursor-pointer border-teal-200/80 dark:border-teal-800/70 bg-teal-50/50 dark:bg-teal-950/30 text-slate-900 dark:text-slate-100 hover:bg-teal-50 dark:hover:bg-teal-950/50`}
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-700 text-white">
+            <FileText className="h-4 w-4" strokeWidth={2.2} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-semibold">Document, Archive ou Classeur</p>
+            <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+              PDF, ZIP, RAR, DOCX, XLSX, PPTX, CSV… ({DOCUMENT_FORMAT_LIST.length}+ formats)
+            </p>
+          </div>
+          <input
+            type="file"
+            onChange={(e) => {
+              onClose();
+              onFilePick(e);
+            }}
+            className="hidden"
+          />
+        </label>
+
+        <label
           className={`${tileBaseClass} cursor-pointer border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800`}
         >
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300">
@@ -114,23 +143,6 @@ export const ComposerToolsPopover: React.FC<ComposerToolsPopoverProps> = ({
             onChange={(e) => {
               onClose();
               onImagePick(e);
-            }}
-            className="hidden"
-          />
-        </label>
-
-        <label
-          className={`${tileBaseClass} cursor-pointer border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800`}
-        >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300">
-            <Paperclip className="h-4 w-4" strokeWidth={2.2} />
-          </span>
-          <span className="truncate">Fichier</span>
-          <input
-            type="file"
-            onChange={(e) => {
-              onClose();
-              onFilePick(e);
             }}
             className="hidden"
           />
@@ -278,6 +290,38 @@ export const ComposerToolsPopover: React.FC<ComposerToolsPopoverProps> = ({
             );
           })}
         </div>
+      </div>
+
+      {/* Liste des formats de fichiers acceptés */}
+      <div className="border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2">
+        <button
+          type="button"
+          onClick={() => setShowFormats((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-400"
+        >
+          <span>
+            Formats acceptés ({DOCUMENT_FORMAT_LIST.length}+ extensions · max 14 Mo)
+          </span>
+          {showFormats ? (
+            <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+          )}
+        </button>
+        {showFormats && (
+          <div className="mt-2 max-h-40 overflow-y-auto space-y-1.5 pr-1 text-[10px] leading-relaxed">
+            {DOCUMENT_FORMAT_GROUPS.map((grp) => (
+              <div key={grp.category}>
+                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                  {grp.title} :{' '}
+                </span>
+                <span className="font-mono text-slate-500 dark:text-slate-400">
+                  {grp.extensions.join(' ')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

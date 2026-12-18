@@ -164,6 +164,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const longPressTimerRef = useRef<number | null>(null);
   const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
   const longPressTriggeredRef = useRef(false);
+  const menuOpenedAtRef = useRef<number>(0);
+  const backdropPointerDownRef = useRef(false);
 
   const clearLongPressTimer = useCallback(() => {
     if (longPressTimerRef.current !== null) {
@@ -174,6 +176,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   }, []);
 
   const closeActionMenu = useCallback(() => {
+    backdropPointerDownRef.current = false;
     setActionMenu(null);
     setConfirmDelete(false);
   }, []);
@@ -184,6 +187,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       const useSheet =
         forceSheet ||
         (typeof window !== 'undefined' && window.innerWidth < 640);
+      menuOpenedAtRef.current = Date.now();
+      backdropPointerDownRef.current = false;
       setConfirmDelete(false);
       setActionMenu({
         mode: useSheet ? 'sheet' : 'context',
@@ -215,16 +220,22 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         closeActionMenu();
       }
     };
-    const handleScrollOrResize = () => {
-      closeActionMenu();
-    };
     window.addEventListener('keydown', handleKey);
-    window.addEventListener('resize', handleScrollOrResize);
-    window.addEventListener('scroll', handleScrollOrResize, true);
+    if (actionMenu.mode === 'context') {
+      const handleScrollOrResize = () => {
+        if (Date.now() - menuOpenedAtRef.current < 250) return;
+        closeActionMenu();
+      };
+      window.addEventListener('resize', handleScrollOrResize);
+      window.addEventListener('scroll', handleScrollOrResize, true);
+      return () => {
+        window.removeEventListener('keydown', handleKey);
+        window.removeEventListener('resize', handleScrollOrResize);
+        window.removeEventListener('scroll', handleScrollOrResize, true);
+      };
+    }
     return () => {
       window.removeEventListener('keydown', handleKey);
-      window.removeEventListener('resize', handleScrollOrResize);
-      window.removeEventListener('scroll', handleScrollOrResize, true);
     };
   }, [actionMenu, closeActionMenu]);
 
@@ -480,6 +491,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           if (target?.closest('input, textarea')) return;
           e.preventDefault();
           e.stopPropagation();
+          if (longPressTriggeredRef.current || actionMenu?.mode === 'sheet') {
+            return;
+          }
           openMenuAt(e.clientX, e.clientY);
         }}
         onPointerDown={(e) => {
@@ -515,8 +529,22 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             clearLongPressTimer();
           }
         }}
-        onPointerUp={clearLongPressTimer}
-        onPointerCancel={clearLongPressTimer}
+        onPointerUp={() => {
+          clearLongPressTimer();
+          if (longPressTriggeredRef.current) {
+            window.setTimeout(() => {
+              longPressTriggeredRef.current = false;
+            }, 400);
+          }
+        }}
+        onPointerCancel={() => {
+          clearLongPressTimer();
+          if (longPressTriggeredRef.current) {
+            window.setTimeout(() => {
+              longPressTriggeredRef.current = false;
+            }, 400);
+          }
+        }}
         onClickCapture={(e) => {
           if (longPressTriggeredRef.current) {
             longPressTriggeredRef.current = false;
@@ -524,7 +552,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             e.stopPropagation();
           }
         }}
-        className={`relative max-w-[88%] sm:max-w-[74%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-xs transition-all select-none sm:select-text ${
+        className={`ondes-msg-bubble relative max-w-[88%] sm:max-w-[74%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-xs transition-all ${
           isOutgoing
             ? 'bg-gradient-to-br from-teal-700 to-teal-800 text-white rounded-br-sm shadow-teal-950/10'
             : 'bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-sm'
@@ -532,7 +560,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           isActiveSearchMatch
             ? 'ring-2 ring-amber-400 shadow-md shadow-amber-500/20'
             : ''
-        } ${actionMenu ? 'ring-2 ring-teal-500/70 scale-[0.99]' : ''}`}
+        } ${actionMenu ? 'ring-2 ring-teal-500/70' : ''}`}
       >
         {!message.deletedForEveryone && (
           <button
@@ -1192,19 +1220,45 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-50"
-            onClick={closeActionMenu}
+            data-ondes-backdrop="1"
+            className="fixed inset-0 z-50 touch-none"
+            onPointerDown={(e) => {
+              const target = e.target as HTMLElement | null;
+              backdropPointerDownRef.current = Boolean(
+                e.target === e.currentTarget || target?.dataset?.ondesBackdrop === '1'
+              );
+            }}
+            onClick={(e) => {
+              const target = e.target as HTMLElement | null;
+              const isBackdrop = Boolean(
+                e.target === e.currentTarget || target?.dataset?.ondesBackdrop === '1'
+              );
+              if (!isBackdrop) return;
+              if (Date.now() - menuOpenedAtRef.current < 350) return;
+              if (!backdropPointerDownRef.current) return;
+              closeActionMenu();
+            }}
             onContextMenu={(e) => {
               e.preventDefault();
-              closeActionMenu();
+              e.stopPropagation();
+              if (
+                actionMenu.mode === 'context' &&
+                Date.now() - menuOpenedAtRef.current > 300
+              ) {
+                closeActionMenu();
+              }
             }}
           >
             {actionMenu.mode === 'sheet' && (
-              <div className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]" />
+              <div
+                data-ondes-backdrop="1"
+                className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]"
+              />
             )}
             <div
               role="menu"
               aria-label="Actions du message"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
               style={
                 actionMenu.mode === 'context'

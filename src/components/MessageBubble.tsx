@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Ban,
   BarChart3,
@@ -29,8 +30,8 @@ import {
   Presentation,
   QrCode,
   Radio,
-  SmilePlus,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useI18n } from '../utils/i18n';
 import type { ChatMessage } from '../types/messaging';
@@ -147,7 +148,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const [unlockError, setUnlockError] = useState(false);
   const [mediaBlobUrl, setMediaBlobUrl] = useState<string>('');
   const [showFileViewer, setShowFileViewer] = useState(false);
-  const [showReactionBar, setShowReactionBar] = useState(false);
+  const [actionMenu, setActionMenu] = useState<{
+    mode: 'context' | 'sheet';
+    x: number;
+    y: number;
+  } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [secretRevealed, setSecretRevealed] = useState(false);
   const [ecoRevealed, setEcoRevealed] = useState(false);
@@ -156,10 +161,72 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const [expandedText, setExpandedText] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    touchOriginRef.current = null;
+  }, []);
+
+  const closeActionMenu = useCallback(() => {
+    setActionMenu(null);
+    setConfirmDelete(false);
+  }, []);
+
+  const openMenuAt = useCallback(
+    (clientX: number, clientY: number, forceSheet = false) => {
+      if (message.deletedForEveryone) return;
+      const useSheet =
+        forceSheet ||
+        (typeof window !== 'undefined' && window.innerWidth < 640);
+      setConfirmDelete(false);
+      setActionMenu({
+        mode: useSheet ? 'sheet' : 'context',
+        x: clientX,
+        y: clientY,
+      });
+    },
+    [message.deletedForEveryone]
+  );
+
   useEffect(() => {
     setEcoRevealed(false);
     setExpandedText(false);
+    setActionMenu(null);
+    setConfirmDelete(false);
   }, [message.id, ecoMode]);
+
+  useEffect(() => {
+    return () => {
+      clearLongPressTimer();
+    };
+  }, [clearLongPressTimer]);
+
+  useEffect(() => {
+    if (!actionMenu) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeActionMenu();
+      }
+    };
+    const handleScrollOrResize = () => {
+      closeActionMenu();
+    };
+    window.addEventListener('keydown', handleKey);
+    window.addEventListener('resize', handleScrollOrResize);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('resize', handleScrollOrResize);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+    };
+  }, [actionMenu, closeActionMenu]);
 
   const hasSafeAttachment = Boolean(
     message.attachmentData && isSafeAttachmentDataUrl(message.attachmentData)
@@ -340,13 +407,124 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     ([, users]) => users.length > 0
   );
 
+  const handleCopyMessage = async () => {
+    const textToCopy =
+      message.text?.trim() ||
+      (message.poll
+        ? `📊 ${message.poll.question}\n${message.poll.options
+            .map((o) => `- ${o.label}`)
+            .join('\n')}`
+        : '');
+    if (!textToCopy) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(textToCopy);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = textToCopy;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard restrictions
+    }
+    closeActionMenu();
+  };
+
+  const canCopy = Boolean(
+    !message.lockedCipher &&
+      (Boolean(message.text?.trim()) || Boolean(message.poll))
+  );
+  const canForward = Boolean(
+    onForward &&
+      !message.lockedCipher &&
+      (Boolean(message.text?.trim()) ||
+        Boolean(message.attachmentData) ||
+        Boolean(message.poll))
+  );
+  const canEdit = Boolean(
+    isOutgoing && onEdit && !message.lockedCipher && !message.poll
+  );
+  const canDelete = Boolean(isOutgoing && onDeleteForEveryone);
+  const canShareQr = Boolean(
+    isOutgoing && !message.attachmentData && !message.poll
+  );
+
+  const menuSnippet = (() => {
+    if (message.lockedCipher) return 'Message chiffré';
+    if (message.isSecret && !secretRevealed) return 'Message secret';
+    if (message.poll) return `📊 ${message.poll.question}`;
+    if (message.text?.trim()) return message.text.trim();
+    if (message.attachmentName) return message.attachmentName;
+    if (message.attachmentType === 'image') return 'Photo';
+    if (message.attachmentType === 'video') return 'Vidéo';
+    if (message.attachmentType === 'audio') return 'Mémo vocal';
+    return 'Message';
+  })();
+
   return (
     <div
       id={`msg-${message.id}`}
       className={`group flex flex-col ${isOutgoing ? 'items-end' : 'items-start'}`}
     >
       <div
-        className={`relative max-w-[88%] sm:max-w-[74%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-xs transition-all ${
+        onContextMenu={(e) => {
+          if (message.deletedForEveryone) return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('input, textarea')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          openMenuAt(e.clientX, e.clientY);
+        }}
+        onPointerDown={(e) => {
+          if (message.deletedForEveryone) return;
+          if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('input, textarea')) return;
+          clearLongPressTimer();
+          longPressTriggeredRef.current = false;
+          const startX = e.clientX;
+          const startY = e.clientY;
+          touchOriginRef.current = { x: startX, y: startY };
+          longPressTimerRef.current = window.setTimeout(() => {
+            longPressTriggeredRef.current = true;
+            touchOriginRef.current = null;
+            try {
+              if (typeof navigator !== 'undefined' && navigator.vibrate) {
+                navigator.vibrate(14);
+              }
+            } catch {
+              // ignore unsupported vibration
+            }
+            openMenuAt(startX, startY, true);
+          }, 420);
+        }}
+        onPointerMove={(e) => {
+          const origin = touchOriginRef.current;
+          if (!origin) return;
+          if (
+            Math.abs(e.clientX - origin.x) > 10 ||
+            Math.abs(e.clientY - origin.y) > 10
+          ) {
+            clearLongPressTimer();
+          }
+        }}
+        onPointerUp={clearLongPressTimer}
+        onPointerCancel={clearLongPressTimer}
+        onClickCapture={(e) => {
+          if (longPressTriggeredRef.current) {
+            longPressTriggeredRef.current = false;
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+        className={`relative max-w-[88%] sm:max-w-[74%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-xs transition-all select-none sm:select-text ${
           isOutgoing
             ? 'bg-gradient-to-br from-teal-700 to-teal-800 text-white rounded-br-sm shadow-teal-950/10'
             : 'bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-sm'
@@ -354,8 +532,27 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           isActiveSearchMatch
             ? 'ring-2 ring-amber-400 shadow-md shadow-amber-500/20'
             : ''
-        }`}
+        } ${actionMenu ? 'ring-2 ring-teal-500/70 scale-[0.99]' : ''}`}
       >
+        {!message.deletedForEveryone && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              openMenuAt(rect.right, rect.bottom + 4);
+            }}
+            aria-label="Options du message"
+            title="Options du message (clic droit)"
+            className={`hidden lg:flex absolute top-1.5 right-1.5 z-10 h-6 w-6 items-center justify-center rounded-full transition-opacity opacity-0 group-hover:opacity-100 focus:opacity-100 ${
+              isOutgoing
+                ? 'bg-teal-900/75 text-teal-100 hover:bg-teal-950'
+                : 'bg-slate-100/95 dark:bg-slate-800/95 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+        )}
         {isPinned && (
           <div
             className={`mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide ${
@@ -946,6 +1143,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               <Lock className="h-3 w-3" />
             </span>
           )}
+          {copied && (
+            <span className="inline-flex items-center gap-1 font-medium text-emerald-300 dark:text-emerald-400">
+              <Check className="h-3 w-3" />
+              <span>{t('msg.copied')}</span>
+            </span>
+          )}
           <span className="inline-flex items-center gap-1">
             {statusMeta.icon}
             <span>{statusMeta.label}</span>
@@ -983,193 +1186,240 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         </div>
       )}
 
-      {/* Quick Reaction Picker */}
-      {showReactionBar && (
-        <div className="mt-1 flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 shadow-md">
-          {QUICK_REACTIONS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              onClick={() => {
-                onToggleReaction?.(message, emoji);
-                setShowReactionBar(false);
-              }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-base hover:bg-slate-100 dark:hover:bg-slate-800 transition-transform active:scale-90"
+      {/* Context Menu (PC right-click) / Action Sheet (Mobile long-press) */}
+      {actionMenu &&
+        !message.deletedForEveryone &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50"
+            onClick={closeActionMenu}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              closeActionMenu();
+            }}
+          >
+            {actionMenu.mode === 'sheet' && (
+              <div className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]" />
+            )}
+            <div
+              role="menu"
+              aria-label="Actions du message"
+              onClick={(e) => e.stopPropagation()}
+              style={
+                actionMenu.mode === 'context'
+                  ? {
+                      left: `${Math.max(
+                        12,
+                        Math.min(
+                          actionMenu.x,
+                          (typeof window !== 'undefined'
+                            ? window.innerWidth
+                            : 1024) - 244
+                        )
+                      )}px`,
+                      top: `${Math.max(
+                        12,
+                        Math.min(
+                          actionMenu.y,
+                          (typeof window !== 'undefined'
+                            ? window.innerHeight
+                            : 768) - 360
+                        )
+                      )}px`,
+                    }
+                  : undefined
+              }
+              className={
+                actionMenu.mode === 'sheet'
+                  ? 'fixed inset-x-0 bottom-0 z-10 mx-auto w-full max-w-md rounded-t-3xl border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pb-safe shadow-2xl overflow-hidden'
+                  : 'fixed z-10 w-[232px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl shadow-slate-900/20 dark:shadow-black/60 overflow-hidden'
+              }
             >
-              {emoji}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Subtle Action Row */}
-      {!message.deletedForEveryone && (
-        <div
-          className={`mt-1 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 transition-opacity ${
-            isOutgoing ? 'justify-end' : 'justify-start'
-          } ${
-            showReactionBar || confirmDelete
-              ? 'opacity-100'
-              : 'lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100'
-          }`}
-        >
-          {onToggleReaction && (
-            <button
-              type="button"
-              onClick={() => setShowReactionBar((v) => !v)}
-              className="inline-flex min-h-[28px] items-center gap-1 hover:text-teal-700 dark:hover:text-teal-400 transition-colors"
-            >
-              <SmilePlus className="h-3 w-3" />
-              <span>Réagir</span>
-            </button>
-          )}
-          {onReply && !message.lockedCipher && (
-            <button
-              type="button"
-              onClick={() => onReply(message)}
-              className="inline-flex min-h-[28px] items-center gap-1 hover:text-teal-700 dark:hover:text-teal-400 transition-colors"
-            >
-              <CornerUpLeft className="h-3 w-3" />
-              <span>Répondre</span>
-            </button>
-          )}
-          {onTogglePin && !message.lockedCipher && (
-            <button
-              type="button"
-              onClick={() => onTogglePin(message)}
-              className="inline-flex min-h-[28px] items-center gap-1 hover:text-teal-700 dark:hover:text-teal-400 transition-colors"
-            >
-              {isPinned ? (
+              {actionMenu.mode === 'sheet' && (
                 <>
-                  <PinOff className="h-3 w-3" />
-                  <span>Désépingler</span>
-                </>
-              ) : (
-                <>
-                  <Pin className="h-3 w-3" />
-                  <span>Épingler</span>
+                  <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 px-4 py-2.5">
+                    <p className="truncate text-xs font-medium text-slate-500 dark:text-slate-400">
+                      {menuSnippet}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={closeActionMenu}
+                      aria-label={t('common.close')}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </>
               )}
-            </button>
-          )}
-          {!message.lockedCipher &&
-            (Boolean(message.text?.trim()) || Boolean(message.poll)) && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const textToCopy =
-                    message.text?.trim() ||
-                    (message.poll
-                      ? `📊 ${message.poll.question}\n${message.poll.options
-                          .map((o) => `- ${o.label}`)
-                          .join('\n')}`
-                      : '');
-                  if (!textToCopy) return;
-                  try {
-                    if (navigator.clipboard?.writeText) {
-                      await navigator.clipboard.writeText(textToCopy);
-                    } else {
-                      const ta = document.createElement('textarea');
-                      ta.value = textToCopy;
-                      ta.style.position = 'fixed';
-                      ta.style.opacity = '0';
-                      document.body.appendChild(ta);
-                      ta.select();
-                      document.execCommand('copy');
-                      document.body.removeChild(ta);
-                    }
-                    setCopied(true);
-                    window.setTimeout(() => setCopied(false), 1800);
-                  } catch {
-                    // ignore clipboard restrictions
-                  }
-                }}
-                className="inline-flex min-h-[28px] items-center gap-1 hover:text-teal-700 dark:hover:text-teal-400 transition-colors"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3 w-3 text-teal-600 dark:text-teal-400" />
-                    <span className="text-teal-700 dark:text-teal-400 font-medium">
-                      {t('msg.copied')}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3 w-3" />
-                    <span>{t('msg.copy')}</span>
-                  </>
+
+              {onToggleReaction && (
+                <div className="flex items-center justify-around gap-1 border-b border-slate-100 dark:border-slate-800 px-3 py-2 bg-slate-50/70 dark:bg-slate-950/60">
+                  {QUICK_REACTIONS.map((emoji) => {
+                    const reacted = (message.reactions?.[emoji] ?? []).includes(
+                      myCode.toUpperCase()
+                    );
+                    return (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => {
+                          onToggleReaction(message, emoji);
+                          closeActionMenu();
+                        }}
+                        className={`flex h-9 w-9 items-center justify-center rounded-xl text-lg transition-transform active:scale-90 ${
+                          reacted
+                            ? 'bg-teal-100 dark:bg-teal-900/60 ring-1 ring-teal-500/50'
+                            : 'hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {emoji}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="p-1.5 space-y-0.5 text-xs font-medium text-slate-800 dark:text-slate-100">
+                {onReply && !message.lockedCipher && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeActionMenu();
+                      onReply(message);
+                    }}
+                    className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <CornerUpLeft className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    <span>Répondre</span>
+                  </button>
                 )}
-              </button>
-            )}
-          {onForward &&
-            !message.lockedCipher &&
-            (Boolean(message.text?.trim()) ||
-              Boolean(message.attachmentData) ||
-              Boolean(message.poll)) && (
-              <button
-                type="button"
-                onClick={() => onForward(message)}
-                className="inline-flex min-h-[28px] items-center gap-1 hover:text-teal-700 dark:hover:text-teal-400 transition-colors"
-              >
-                <Forward className="h-3 w-3" />
-                <span>{t('msg.forward')}</span>
-              </button>
-            )}
-          {isOutgoing && onEdit && !message.lockedCipher && !message.poll && (
-            <button
-              type="button"
-              onClick={() => onEdit(message)}
-              className="inline-flex min-h-[28px] items-center gap-1 hover:text-teal-700 dark:hover:text-teal-400 transition-colors"
-            >
-              <Pencil className="h-3 w-3" />
-              <span>Modifier</span>
-            </button>
-          )}
-          {isOutgoing && onDeleteForEveryone && (
-            confirmDelete ? (
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:text-rose-300">
-                <span>Supprimer pour tous ?</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmDelete(false);
-                    onDeleteForEveryone(message);
-                  }}
-                  className="font-bold text-rose-700 dark:text-rose-200 hover:underline"
-                >
-                  Oui
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="text-slate-500 hover:underline"
-                >
-                  Non
-                </button>
-              </span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="inline-flex min-h-[28px] items-center gap-1 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
-              >
-                <Trash2 className="h-3 w-3" />
-                <span>Supprimer</span>
-              </button>
-            )
-          )}
-          {isOutgoing && !message.attachmentData && !message.poll && (
-            <button
-              type="button"
-              onClick={() => onShareAsQR(message)}
-              className="inline-flex min-h-[28px] items-center gap-1 hover:text-teal-700 dark:hover:text-teal-400 transition-colors"
-            >
-              <QrCode className="h-3 w-3" />
-              <span>En QR</span>
-            </button>
-          )}
-        </div>
-      )}
+
+                {canCopy && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleCopyMessage()}
+                    className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <Copy className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    <span>{t('msg.copy')}</span>
+                  </button>
+                )}
+
+                {canForward && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeActionMenu();
+                      onForward?.(message);
+                    }}
+                    className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <Forward className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    <span>{t('msg.forward')}</span>
+                  </button>
+                )}
+
+                {onTogglePin && !message.lockedCipher && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeActionMenu();
+                      onTogglePin(message);
+                    }}
+                    className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    {isPinned ? (
+                      <>
+                        <PinOff className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span>Désépingler</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pin className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                        <span>Épingler</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {canEdit && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeActionMenu();
+                      onEdit?.(message);
+                    }}
+                    className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <Pencil className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    <span>Modifier</span>
+                  </button>
+                )}
+
+                {canShareQr && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeActionMenu();
+                      onShareAsQR(message);
+                    }}
+                    className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <QrCode className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    <span>En QR</span>
+                  </button>
+                )}
+
+                {canDelete && (
+                  confirmDelete ? (
+                    <div className="mt-1 flex items-center justify-between gap-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                      <span className="font-medium">Supprimer pour tous ?</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeActionMenu();
+                            onDeleteForEveryone?.(message);
+                          }}
+                          className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
+                        >
+                          Oui
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete(false)}
+                          className="rounded-lg px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                        >
+                          Non
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => setConfirmDelete(true)}
+                      className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                    >
+                      <Trash2 className="h-4 w-4 shrink-0" />
+                      <span>Supprimer</span>
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {showFileViewer &&
         hasSafeAttachment &&

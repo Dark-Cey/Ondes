@@ -31,6 +31,7 @@ import type {
   UserProfile,
 } from '../types/messaging';
 import { compressAvatarToDataUrl } from '../utils/fileHelpers';
+import { renderTextWithLinks } from '../utils/linkHelpers';
 import { VerifiedBadge } from './VerifiedBadge';
 
 export interface RencontreProfilePatch {
@@ -1689,8 +1690,11 @@ export const RencontreView: React.FC<RencontreViewProps> = ({
             )}
 
             {previewUser.bio && (
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                {previewUser.bio}
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words">
+                {renderTextWithLinks(previewUser.bio, {
+                  linkClassName:
+                    'underline underline-offset-2 text-teal-700 dark:text-teal-400 hover:text-teal-800 dark:hover:text-teal-300 break-all font-medium',
+                })}
               </p>
             )}
 

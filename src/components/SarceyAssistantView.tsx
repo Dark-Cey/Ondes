@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { UserProfile } from '../types/messaging';
 import { APP_LANGUAGES, type AppLanguage, useI18n } from '../utils/i18n';
+import { renderTextWithLinks } from '../utils/linkHelpers';
 
 interface AssistantMessage {
   id: string;
@@ -245,7 +246,14 @@ function renderInlineFormatting(line: string): React.ReactNode {
         </code>
       );
     }
-    return <React.Fragment key={partIdx}>{part}</React.Fragment>;
+    return (
+      <React.Fragment key={partIdx}>
+        {renderTextWithLinks(part, {
+          linkClassName:
+            'underline underline-offset-2 text-teal-700 dark:text-teal-400 hover:text-teal-800 dark:hover:text-teal-300 break-all font-medium',
+        })}
+      </React.Fragment>
+    );
   });
 }
 

@@ -11,6 +11,7 @@ import {
   Copy,
   CornerUpLeft,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileArchive,
@@ -20,6 +21,7 @@ import {
   Film,
   Flame,
   Forward,
+  Globe,
   Image as ImageIcon,
   KeyRound,
   Lock,
@@ -45,6 +47,7 @@ import {
   inferVideoMime,
   isSafeAttachmentDataUrl,
 } from '../utils/fileHelpers';
+import { extractSafeLinks, renderTextWithLinks } from '../utils/linkHelpers';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
 import { FileViewerModal } from './FileViewerModal';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -100,25 +103,17 @@ function getCollapsedTextPreview(text: string): {
   };
 }
 
-function renderHighlightedText(text: string, query?: string): React.ReactNode {
-  const clean = (query ?? '').trim();
-  if (!clean) return text;
-  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`(${escaped})`, 'gi');
-  const parts = text.split(regex);
-  if (parts.length <= 1) return text;
-  return parts.map((part, idx) =>
-    idx % 2 === 1 ? (
-      <mark
-        key={idx}
-        className="rounded bg-amber-300 text-slate-950 px-0.5 font-medium"
-      >
-        {part}
-      </mark>
-    ) : (
-      <React.Fragment key={idx}>{part}</React.Fragment>
-    )
-  );
+function renderHighlightedText(
+  text: string,
+  query?: string,
+  isOutgoing?: boolean
+): React.ReactNode {
+  return renderTextWithLinks(text, {
+    searchQuery: query,
+    linkClassName: isOutgoing
+      ? 'underline underline-offset-2 decoration-white/70 text-teal-50 hover:text-white break-all font-medium'
+      : 'underline underline-offset-2 decoration-teal-600/50 dark:decoration-teal-400/50 text-teal-700 dark:text-teal-400 hover:text-teal-800 dark:hover:text-teal-300 break-all font-medium',
+  });
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -466,6 +461,35 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const canShareQr = Boolean(
     isOutgoing && !message.attachmentData && !message.poll
   );
+
+  const detectedLinks =
+    message.text &&
+    !message.lockedCipher &&
+    !message.deletedForEveryone &&
+    !isBlurredSecret
+      ? extractSafeLinks(message.text, 2)
+      : [];
+
+  const handleCopySingleLink = async (href: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(href);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = href;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard restriction
+    }
+  };
 
   const menuSnippet = (() => {
     if (message.lockedCipher) return 'Message chiffré';
@@ -1107,7 +1131,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 return (
                   <div className="space-y-1.5">
                     <p className="whitespace-pre-wrap break-words">
-                      {renderHighlightedText(displayText, searchQuery)}
+                      {renderHighlightedText(displayText, searchQuery, isOutgoing)}
                     </p>
                     {isLong && (
                       <button
@@ -1131,6 +1155,76 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           </>
                         )}
                       </button>
+                    )}
+                    {detectedLinks.length > 0 && (
+                      <div className="pt-1 space-y-1.5">
+                        {detectedLinks.map((lnk) => (
+                          <div
+                            key={lnk.href}
+                            className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-xs transition-colors ${
+                              isOutgoing
+                                ? 'border-white/20 bg-white/10 text-white'
+                                : 'border-slate-200/90 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-950/70 text-slate-800 dark:text-slate-100'
+                            }`}
+                          >
+                            <a
+                              href={lnk.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left hover:opacity-90"
+                            >
+                              <span
+                                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                                  isOutgoing
+                                    ? 'bg-white/15 text-teal-50'
+                                    : 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400'
+                                }`}
+                              >
+                                <Globe className="h-4 w-4" />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate font-semibold leading-tight">
+                                  {lnk.label}
+                                </span>
+                                <span
+                                  className={`block truncate text-[11px] ${
+                                    isOutgoing
+                                      ? 'text-teal-100/80'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  {lnk.host}
+                                  {lnk.pathPreview}
+                                </span>
+                              </span>
+                              <ExternalLink
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  isOutgoing
+                                    ? 'text-teal-100/80'
+                                    : 'text-slate-400 dark:text-slate-500'
+                                }`}
+                              />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleCopySingleLink(lnk.href);
+                              }}
+                              title="Copier le lien"
+                              aria-label="Copier le lien"
+                              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                isOutgoing
+                                  ? 'hover:bg-white/15 text-teal-100'
+                                  : 'hover:bg-slate-200/80 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
                 );
@@ -1362,6 +1456,22 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     <Copy className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />
                     <span>{t('msg.copy')}</span>
                   </button>
+                )}
+
+                {detectedLinks.length > 0 && (
+                  <a
+                    href={detectedLinks[0].href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    role="menuitem"
+                    onClick={closeActionMenu}
+                    className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <ExternalLink className="h-4 w-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                    <span className="truncate">
+                      Ouvrir {detectedLinks[0].label}
+                    </span>
+                  </a>
                 )}
 
                 {canForward && (

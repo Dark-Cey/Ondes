@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Clock, Eye, Heart, QrCode, Send, Trash2, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Clock, ExternalLink, Eye, Heart, QrCode, Send, Trash2, X } from 'lucide-react';
 import type { Contact, StatusBgTone, StatusItem } from '../types/messaging';
 import { dataUrlToBlob } from '../utils/fileHelpers';
+import { extractSafeLinks, renderTextWithLinks } from '../utils/linkHelpers';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -223,9 +224,28 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
             </div>
           )}
           {current.text && (
-            <p className="text-lg font-medium leading-relaxed whitespace-pre-wrap break-words max-w-sm">
-              {current.text}
-            </p>
+            <div className="space-y-3 max-w-sm">
+              <p className="text-lg font-medium leading-relaxed whitespace-pre-wrap break-words">
+                {renderTextWithLinks(current.text, {
+                  linkClassName:
+                    'underline underline-offset-2 decoration-white/80 text-white hover:text-teal-200 break-all font-semibold',
+                })}
+              </p>
+              {extractSafeLinks(current.text, 2).map((lnk) => (
+                <a
+                  key={lnk.href}
+                  href={lnk.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[38px] max-w-full items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-3.5 py-2 text-xs font-semibold text-white transition-colors"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    Ouvrir {lnk.label}
+                  </span>
+                </a>
+              ))}
+            </div>
           )}
         </div>
 

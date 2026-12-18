@@ -585,6 +585,20 @@ export default function App() {
       return false;
     }
   });
+  const [wsConnected, setWsConnected] = useState(false);
+  const [isTabVisible, setIsTabVisible] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
+  );
+
+  useEffect(() => {
+    const updateVisibility = () => {
+      setIsTabVisible(document.visibilityState === 'visible');
+    };
+    document.addEventListener('visibilitychange', updateVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', updateVisibility);
+    };
+  }, []);
 
   const [showScanner, setShowScanner] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -696,7 +710,24 @@ export default function App() {
   const notifiedAcceptedIdsRef = useRef<Set<string>>(new Set());
   const initialCloudPullUidRef = useRef<string | null>(null);
   const ownerRencontreHydratedUidRef = useRef<string | null>(null);
+  const lastSyncedBootIdRef = useRef<string>('');
+  const lastSyncedServerTagRef = useRef<string>('');
+  const lastUploadedLocalSigRef = useRef<string>('');
+  const syncedAttachmentIdsRef = useRef<Set<string>>(new Set());
+  const syncedStatusMediaIdsRef = useRef<Set<string>>(new Set());
+  const lastStatusesSigRef = useRef<string>('');
+  const lastGroupsFetchAtRef = useRef<number>(0);
+  const shortsFetchedRef = useRef<boolean>(false);
   const clientDeviceIdRef = useRef<string>(crypto.randomUUID());
+
+  useEffect(() => {
+    lastSyncedServerTagRef.current = '';
+    lastUploadedLocalSigRef.current = '';
+    syncedAttachmentIdsRef.current.clear();
+    syncedStatusMediaIdsRef.current.clear();
+    lastStatusesSigRef.current = '';
+    lastGroupsFetchAtRef.current = 0;
+  }, [profile?.code]);
   const syncPendingMessagesRef = useRef<
     (forceFullAccountSync?: boolean) => Promise<void>
   >(async () => {});
@@ -1426,14 +1457,16 @@ export default function App() {
     };
   }, []);
 
-  // Charger les Shorts TikTok partagés quand internet est actif
+  // Charger les Shorts TikTok partagés quand internet est actif (1 fois par session)
   useEffect(() => {
-    if (!isOnline) return;
+    if (!isOnline || shortsFetchedRef.current) return;
     let cancelled = false;
     fetch('/api/shorts')
       .then((res) => (res.ok ? res.json() : null))
       .then(async (data: { shorts?: ShortItem[] } | null) => {
-        if (cancelled || !data?.shorts?.length) return;
+        if (cancelled || !data) return;
+        shortsFetchedRef.current = true;
+        if (!data.shorts?.length) return;
         const local = await getAllShorts();
         const existingIds = new Set(local.map((s) => s.id));
         let changed = false;
@@ -3073,6 +3106,7 @@ export default function App() {
       wsRef.current = ws;
 
       ws.onopen = () => {
+        setWsConnected(true);
         try {
           ws.send(
             JSON.stringify({
@@ -3369,6 +3403,7 @@ export default function App() {
         if (wsRef.current === ws) {
           wsRef.current = null;
         }
+        setWsConnected(false);
         if (!closedByCleanup) {
           reconnectTimer = window.setTimeout(connectWs, 3000);
         }
@@ -3379,6 +3414,7 @@ export default function App() {
 
     return () => {
       closedByCleanup = true;
+      setWsConnected(false);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (wsRef.current) {
         try {
@@ -3392,12 +3428,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authToken, isOnline, profile?.code, profile?.syncKey]);
 
-  // Fallback HTTP rapide pour les appels et accusés de réception
+  // Fallback HTTP intelligent : rapide si WebSocket coupé, allégé si WebSocket temps réel actif
   useEffect(() => {
     if (!isOnline || !profile?.code) return;
+    if (wsConnected && !isTabVisible) return;
     const myCode = profile.code;
     const mySyncKey = profile.syncKey;
-    const timer = window.setInterval(async () => {
+    const pollAckAndCalls = async () => {
       try {
         const [ackRes, callRes] = await Promise.all([
           fetch(
@@ -3446,9 +3483,19 @@ export default function App() {
       } catch {
         // ignore network poll error
       }
-    }, ecoMode ? 12000 : 2500);
+    };
+    const intervalMs = wsConnected
+      ? ecoMode
+        ? 35_000
+        : 20_000
+      : ecoMode
+      ? 12_000
+      : 3_000;
+    const timer = window.setInterval(() => {
+      void pollAckAndCalls();
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [buildApiHeaders, ecoMode, isOnline, profile?.code, profile?.syncKey]);
+  }, [buildApiHeaders, ecoMode, isOnline, isTabVisible, profile?.code, profile?.syncKey, wsConnected]);
 
   // Flush queued messages, poll relay inbox, sync 24h statuses, and sync multi-device account
   const syncPendingMessages = useCallback(
@@ -3750,7 +3797,14 @@ export default function App() {
           );
         }
 
-        const fullSyncCooldownMs = ecoMode ? 120_000 : 12_000;
+        const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
+        const fullSyncCooldownMs = wsOpen
+          ? ecoMode
+            ? 120_000
+            : 45_000
+          : ecoMode
+          ? 90_000
+          : 12_000;
         const shouldRunFullAccountSync =
           forceFullAccountSync ||
           sentPendingCount > 0 ||
@@ -3764,70 +3818,187 @@ export default function App() {
 
         if (shouldRunFullAccountSync) {
           lastFullAccountSyncRef.current = Date.now();
-          // Synchroniser les groupes auxquels l'utilisateur appartient
-          try {
-            const grpRes = await fetch(
-              `/api/groups?code=${encodeURIComponent(profile.code)}`,
-              { headers: buildApiHeaders(false, profile.syncKey) }
-            );
-            if (grpRes.ok) {
-              const grpData = (await grpRes.json()) as {
-                groups?: Array<{
-                  groupCode: string;
-                  name: string;
-                  createdByCode: string;
-                  members: GroupMember[];
-                  createdAt?: number;
-                  updatedAt?: number;
-                }>;
-              };
-              for (const g of grpData.groups ?? []) {
-                await upsertGroupContact(g);
+          // Synchroniser les groupes auxquels l'utilisateur appartient (allégé si WS actif)
+          if (
+            forceFullAccountSync ||
+            !wsOpen ||
+            Date.now() - lastGroupsFetchAtRef.current >= 60_000
+          ) {
+            lastGroupsFetchAtRef.current = Date.now();
+            try {
+              const grpRes = await fetch(
+                `/api/groups?code=${encodeURIComponent(profile.code)}`,
+                { headers: buildApiHeaders(false, profile.syncKey) }
+              );
+              if (grpRes.ok) {
+                const grpData = (await grpRes.json()) as {
+                  groups?: Array<{
+                    groupCode: string;
+                    name: string;
+                    createdByCode: string;
+                    members: GroupMember[];
+                    createdAt?: number;
+                    updatedAt?: number;
+                  }>;
+                };
+                for (const g of grpData.groups ?? []) {
+                  await upsertGroupContact(g);
+                }
+                if ((grpData.groups ?? []).length > 0) {
+                  didMutateStore = true;
+                }
               }
-              if ((grpData.groups ?? []).length > 0) {
-                didMutateStore = true;
-              }
+            } catch {
+              // ignore non-fatal group fetch error
             }
-          } catch {
-            // ignore non-fatal group fetch error
           }
 
-          // Synchronisation multi-appareils pour le même compte
+          // Synchronisation multi-appareils différentielle pour économiser les données
           const [freshContacts, freshMessages, freshStatuses] = await Promise.all([
             getAllContacts(),
             getAllMessages(),
             getActiveStatuses(),
           ]);
 
-          const syncRes = await fetch('/api/accounts/sync', {
-            method: 'POST',
-            headers: buildApiHeaders(true, profile.syncKey),
-            body: JSON.stringify({
-              code: profile.code,
-              name: profile.name,
-              nameUpdatedAt: profile.nameUpdatedAt ?? 0,
-              syncKey: profile.syncKey,
-              isPremium: Boolean(profile.isPremium),
-              appTheme: effectiveAppTheme,
-              bio: profile.bio,
-              city: profile.city,
-              interests: profile.interests,
-              mood: profile.mood,
-              avatarData: profile.avatarData,
-              rencontreVisible: profile.rencontreVisible !== false,
-              contacts: freshContacts.map(
-                ({ wallpaperData: _localWallpaper, ...rest }) => rest
-              ),
-              messages: freshMessages,
-              statuses: freshStatuses.filter(
-                (s) => s.authorCode.toUpperCase() === profile.code.toUpperCase()
-              ),
-            }),
-          });
+          const ownStatuses = freshStatuses.filter(
+            (s) => s.authorCode.toUpperCase() === profile.code.toUpperCase()
+          );
+          const localSyncSig = [
+            profile.code.toUpperCase(),
+            profile.name,
+            profile.nameUpdatedAt ?? 0,
+            effectiveAppTheme,
+            profile.bio ?? '',
+            profile.city ?? '',
+            profile.mood ?? '',
+            (profile.interests ?? []).join(','),
+            profile.avatarData?.length ?? 0,
+            profile.rencontreVisible !== false ? 1 : 0,
+            freshContacts
+              .map(
+                (c) =>
+                  `${c.code}:${c.name}:${c.lastMessageAt}:${c.pinnedMessageId ?? ''}:${
+                    c.members?.length ?? 0
+                  }`
+              )
+              .join('|'),
+            freshMessages
+              .slice(-500)
+              .map((m) => {
+                const rc = m.reactions
+                  ? Object.values(m.reactions).reduce((a, r) => a + r.length, 0)
+                  : 0;
+                const vc = m.poll
+                  ? m.poll.options.reduce((a, o) => a + (o.votes?.length ?? 0), 0)
+                  : 0;
+                return `${m.id}:${m.status}:${m.editedAt ?? 0}:${
+                  m.deletedForEveryone ? 1 : 0
+                }:${rc}:${vc}`;
+              })
+              .join('|'),
+            ownStatuses
+              .map((s) => `${s.id}:${s.likes?.length ?? 0}:${s.views?.length ?? 0}`)
+              .join('|'),
+          ].join('#');
+
+          const canSkipPayload =
+            !forceFullAccountSync &&
+            Boolean(lastSyncedBootIdRef.current) &&
+            lastUploadedLocalSigRef.current === localSyncSig;
+
+          const buildSyncBody = (allowOmitAttachments: boolean) => {
+            const sentAttachIds: string[] = [];
+            const sentStatusIds: string[] = [];
+            const preparedMessages = freshMessages.map((m) => {
+              if (
+                allowOmitAttachments &&
+                lastSyncedBootIdRef.current &&
+                m.attachmentData &&
+                syncedAttachmentIdsRef.current.has(m.id)
+              ) {
+                return { ...m, attachmentData: '__OMITTED_CACHED__' };
+              }
+              if (m.attachmentData) {
+                sentAttachIds.push(m.id);
+              }
+              return m;
+            });
+            const preparedStatuses = ownStatuses.map((s) => {
+              if (
+                allowOmitAttachments &&
+                lastSyncedBootIdRef.current &&
+                s.mediaData &&
+                syncedStatusMediaIdsRef.current.has(s.id)
+              ) {
+                return { ...s, mediaData: '__OMITTED_CACHED__' };
+              }
+              if (s.mediaData) {
+                sentStatusIds.push(s.id);
+              }
+              return s;
+            });
+            return {
+              sentAttachIds,
+              sentStatusIds,
+              payload: {
+                code: profile.code,
+                name: profile.name,
+                nameUpdatedAt: profile.nameUpdatedAt ?? 0,
+                syncKey: profile.syncKey,
+                isPremium: Boolean(profile.isPremium),
+                appTheme: effectiveAppTheme,
+                bio: profile.bio,
+                city: profile.city,
+                interests: profile.interests,
+                mood: profile.mood,
+                avatarData: profile.avatarData,
+                rencontreVisible: profile.rencontreVisible !== false,
+                knownServerBootId: lastSyncedBootIdRef.current || undefined,
+                knownServerTag: lastSyncedServerTagRef.current || undefined,
+                contacts: freshContacts.map(
+                  ({ wallpaperData: _localWallpaper, ...rest }) => rest
+                ),
+                messages: preparedMessages,
+                statuses: preparedStatuses,
+              },
+            };
+          };
+
+          let syncRes: Response;
+          let sentAttachIds: string[] = [];
+          let sentStatusIds: string[] = [];
+          if (canSkipPayload) {
+            syncRes = await fetch('/api/accounts/sync', {
+              method: 'POST',
+              headers: buildApiHeaders(true, profile.syncKey),
+              body: JSON.stringify({
+                code: profile.code,
+                name: profile.name,
+                nameUpdatedAt: profile.nameUpdatedAt ?? 0,
+                syncKey: profile.syncKey,
+                skipPayload: true,
+                knownServerBootId: lastSyncedBootIdRef.current,
+                knownServerTag: lastSyncedServerTagRef.current,
+              }),
+            });
+          } else {
+            const built = buildSyncBody(true);
+            sentAttachIds = built.sentAttachIds;
+            sentStatusIds = built.sentStatusIds;
+            syncRes = await fetch('/api/accounts/sync', {
+              method: 'POST',
+              headers: buildApiHeaders(true, profile.syncKey),
+              body: JSON.stringify(built.payload),
+            });
+          }
 
           if (syncRes.ok) {
-            const syncData = (await syncRes.json()) as {
-              profile: {
+            let syncData = (await syncRes.json()) as {
+              unchanged?: boolean;
+              needsFullSync?: boolean;
+              serverBootId?: string;
+              serverTag?: string;
+              profile?: {
                 code: string;
                 name: string;
                 nameUpdatedAt?: number;
@@ -3846,110 +4017,151 @@ export default function App() {
                 rencontreVisible?: boolean;
                 premiumRequest?: UserProfile['premiumRequest'] | null;
               };
-              contacts: Contact[];
-              messages: ChatMessage[];
-              statuses: StatusItem[];
+              contacts?: Contact[];
+              messages?: ChatMessage[];
+              statuses?: StatusItem[];
               serverTime: number;
             };
-            await mergeSyncedAccountState({
-              contacts: syncData.contacts ?? [],
-              messages: syncData.messages ?? [],
-              statuses: syncData.statuses ?? [],
-            });
-            didMutateStore = true;
-            if (
-              (syncData.contacts?.length ?? 0) > freshContacts.length ||
-              (syncData.messages?.length ?? 0) > freshMessages.length
-            ) {
-              shouldBackupToCloud = true;
+
+            if (syncData.needsFullSync) {
+              syncedAttachmentIdsRef.current.clear();
+              syncedStatusMediaIdsRef.current.clear();
+              lastSyncedBootIdRef.current = syncData.serverBootId ?? '';
+              lastSyncedServerTagRef.current = '';
+              lastUploadedLocalSigRef.current = '';
+              const fullBuilt = buildSyncBody(false);
+              sentAttachIds = fullBuilt.sentAttachIds;
+              sentStatusIds = fullBuilt.sentStatusIds;
+              const retryRes = await fetch('/api/accounts/sync', {
+                method: 'POST',
+                headers: buildApiHeaders(true, profile.syncKey),
+                body: JSON.stringify(fullBuilt.payload),
+              });
+              if (retryRes.ok) {
+                syncData = (await retryRes.json()) as typeof syncData;
+              }
             }
-            latestAccountSync = syncData.serverTime;
 
-            const freshLocal = await getOrCreateProfile();
-            const sp = syncData.profile;
-            if (sp && freshLocal.code.toUpperCase() === profile.code.toUpperCase()) {
-              const incomingName = sp.name?.trim() || '';
-              const incomingTs = sp.nameUpdatedAt ?? 0;
-              const localTs = freshLocal.nameUpdatedAt ?? 0;
+            if (syncData.serverBootId) {
               if (
-                incomingName &&
-                !isPlaceholderOndesName(incomingName) &&
-                (isPlaceholderOndesName(freshLocal.name) || incomingTs > localTs)
+                lastSyncedBootIdRef.current &&
+                lastSyncedBootIdRef.current !== syncData.serverBootId
               ) {
-                syncedName = incomingName;
-              } else {
-                syncedName = freshLocal.name;
+                syncedAttachmentIdsRef.current.clear();
+                syncedStatusMediaIdsRef.current.clear();
               }
+              lastSyncedBootIdRef.current = syncData.serverBootId;
+            }
+            if (syncData.serverTag) {
+              lastSyncedServerTagRef.current = syncData.serverTag;
+            }
+            if (!syncData.needsFullSync) {
+              lastUploadedLocalSigRef.current = localSyncSig;
+              for (const id of sentAttachIds) syncedAttachmentIdsRef.current.add(id);
+              for (const id of sentStatusIds) syncedStatusMediaIdsRef.current.add(id);
+            }
 
-              const serverCertMethod = sp.certificationMethod ?? undefined;
-              const serverCertActive = Boolean(
-                sp.isPremium ||
-                  (serverCertMethod && !sp.certRevoked && !sp.certExpired)
-              );
-              const localMomoExpired = Boolean(
-                freshLocal.certificationMethod === 'mobile_money' &&
-                  freshLocal.premiumExpiresAt &&
-                  freshLocal.premiumExpiresAt <= Date.now()
-              );
-              if (serverCertActive) {
-                syncedCertPatch = {
-                  isPremium: sp.badgeVisible ?? freshLocal.isPremium ?? true,
-                  certificationMethod: serverCertMethod,
-                  premiumExpiresAt: sp.premiumExpiresAt ?? undefined,
-                  appTheme: isAppThemeId(sp.appTheme)
-                    ? sp.appTheme
-                    : freshLocal.appTheme,
-                  premiumRequest: sp.premiumRequest ?? freshLocal.premiumRequest,
-                };
-              } else if (sp.certRevoked || sp.certExpired || localMomoExpired) {
-                syncedCertPatch = {
-                  isPremium: false,
-                  certificationMethod: undefined,
-                  premiumExpiresAt: undefined,
-                  appTheme: 'emerald',
-                  premiumRequest: sp.premiumRequest ?? freshLocal.premiumRequest,
-                };
-              } else if (
-                sp.premiumRequest &&
-                JSON.stringify(sp.premiumRequest) !==
-                  JSON.stringify(freshLocal.premiumRequest ?? null)
-              ) {
-                syncedCertPatch = {
-                  premiumRequest: sp.premiumRequest,
-                };
-              }
-
-              const nextBio = sp.bio ?? freshLocal.bio;
-              const nextCity = sp.city ?? freshLocal.city;
-              const nextMood = sp.mood ?? freshLocal.mood;
-              const nextAvatar =
-                typeof sp.avatarData === 'string' && sp.avatarData
-                  ? sp.avatarData
-                  : freshLocal.avatarData;
-              const nextInterests = Array.isArray(sp.interests)
-                ? sp.interests
-                : freshLocal.interests;
-              const nextVisible =
-                typeof sp.rencontreVisible === 'boolean'
-                  ? sp.rencontreVisible
-                  : freshLocal.rencontreVisible;
+            if (!syncData.unchanged && syncData.profile) {
+              await mergeSyncedAccountState({
+                contacts: syncData.contacts ?? [],
+                messages: syncData.messages ?? [],
+                statuses: syncData.statuses ?? [],
+              });
+              didMutateStore = true;
               if (
-                nextBio !== freshLocal.bio ||
-                nextCity !== freshLocal.city ||
-                nextMood !== freshLocal.mood ||
-                nextAvatar !== freshLocal.avatarData ||
-                nextVisible !== freshLocal.rencontreVisible ||
-                JSON.stringify(nextInterests ?? []) !==
-                  JSON.stringify(freshLocal.interests ?? [])
+                (syncData.contacts?.length ?? 0) > freshContacts.length ||
+                (syncData.messages?.length ?? 0) > freshMessages.length
               ) {
-                syncedRencontrePatch = {
-                  bio: nextBio,
-                  city: nextCity,
-                  mood: nextMood,
-                  avatarData: nextAvatar,
-                  interests: nextInterests,
-                  rencontreVisible: nextVisible,
-                };
+                shouldBackupToCloud = true;
+              }
+              latestAccountSync = syncData.serverTime;
+
+              const freshLocal = await getOrCreateProfile();
+              const sp = syncData.profile;
+              if (sp && freshLocal.code.toUpperCase() === profile.code.toUpperCase()) {
+                const incomingName = sp.name?.trim() || '';
+                const incomingTs = sp.nameUpdatedAt ?? 0;
+                const localTs = freshLocal.nameUpdatedAt ?? 0;
+                if (
+                  incomingName &&
+                  !isPlaceholderOndesName(incomingName) &&
+                  (isPlaceholderOndesName(freshLocal.name) || incomingTs > localTs)
+                ) {
+                  syncedName = incomingName;
+                } else {
+                  syncedName = freshLocal.name;
+                }
+
+                const serverCertMethod = sp.certificationMethod ?? undefined;
+                const serverCertActive = Boolean(
+                  sp.isPremium ||
+                    (serverCertMethod && !sp.certRevoked && !sp.certExpired)
+                );
+                const localMomoExpired = Boolean(
+                  freshLocal.certificationMethod === 'mobile_money' &&
+                    freshLocal.premiumExpiresAt &&
+                    freshLocal.premiumExpiresAt <= Date.now()
+                );
+                if (serverCertActive) {
+                  syncedCertPatch = {
+                    isPremium: sp.badgeVisible ?? freshLocal.isPremium ?? true,
+                    certificationMethod: serverCertMethod,
+                    premiumExpiresAt: sp.premiumExpiresAt ?? undefined,
+                    appTheme: isAppThemeId(sp.appTheme)
+                      ? sp.appTheme
+                      : freshLocal.appTheme,
+                    premiumRequest: sp.premiumRequest ?? freshLocal.premiumRequest,
+                  };
+                } else if (sp.certRevoked || sp.certExpired || localMomoExpired) {
+                  syncedCertPatch = {
+                    isPremium: false,
+                    certificationMethod: undefined,
+                    premiumExpiresAt: undefined,
+                    appTheme: 'emerald',
+                    premiumRequest: sp.premiumRequest ?? freshLocal.premiumRequest,
+                  };
+                } else if (
+                  sp.premiumRequest &&
+                  JSON.stringify(sp.premiumRequest) !==
+                    JSON.stringify(freshLocal.premiumRequest ?? null)
+                ) {
+                  syncedCertPatch = {
+                    premiumRequest: sp.premiumRequest,
+                  };
+                }
+
+                const nextBio = sp.bio ?? freshLocal.bio;
+                const nextCity = sp.city ?? freshLocal.city;
+                const nextMood = sp.mood ?? freshLocal.mood;
+                const nextAvatar =
+                  typeof sp.avatarData === 'string' && sp.avatarData
+                    ? sp.avatarData
+                    : freshLocal.avatarData;
+                const nextInterests = Array.isArray(sp.interests)
+                  ? sp.interests
+                  : freshLocal.interests;
+                const nextVisible =
+                  typeof sp.rencontreVisible === 'boolean'
+                    ? sp.rencontreVisible
+                    : freshLocal.rencontreVisible;
+                if (
+                  nextBio !== freshLocal.bio ||
+                  nextCity !== freshLocal.city ||
+                  nextMood !== freshLocal.mood ||
+                  nextAvatar !== freshLocal.avatarData ||
+                  nextVisible !== freshLocal.rencontreVisible ||
+                  JSON.stringify(nextInterests ?? []) !==
+                    JSON.stringify(freshLocal.interests ?? [])
+                ) {
+                  syncedRencontrePatch = {
+                    bio: nextBio,
+                    city: nextCity,
+                    mood: nextMood,
+                    avatarData: nextAvatar,
+                    interests: nextInterests,
+                    rencontreVisible: nextVisible,
+                  };
+                }
               }
             }
           }
@@ -3957,15 +4169,19 @@ export default function App() {
           void fetchCallHistoryRef.current();
         } else if (
           forceFullAccountSync ||
-          Date.now() - lastInvitePollAtRef.current >= (ecoMode ? 30_000 : 5_000)
+          Date.now() - lastInvitePollAtRef.current >=
+            (wsOpen ? (ecoMode ? 60_000 : 35_000) : ecoMode ? 30_000 : 10_000)
         ) {
           void fetchRencontreInvitationsRef.current();
         }
 
-        // Récupérer les statuts 24h (allégé en Mode Ultra-Éco : uniquement lors des synchros complètes)
-        if (!ecoMode || shouldRunFullAccountSync) {
+        // Récupérer les statuts 24h en différentiel (ne retélécharge jamais les médias déjà en cache)
+        if ((!ecoMode && !wsOpen) || shouldRunFullAccountSync) {
           try {
-            const latestContactsForStatus = await getAllContacts();
+            const [latestContactsForStatus, cachedLocalStatuses] = await Promise.all([
+              getAllContacts(),
+              getActiveStatuses(),
+            ]);
             const codesForStatus = Array.from(
               new Set([
                 profile.code.toUpperCase(),
@@ -3974,26 +4190,61 @@ export default function App() {
                   .map((c) => c.code.toUpperCase()),
               ])
             );
-            const stFeedRes = await fetch(
-              `/api/statuses?codes=${encodeURIComponent(
-                codesForStatus.join(',')
-              )}&viewerCode=${encodeURIComponent(profile.code)}`,
-              {
-                cache: 'no-store',
-                headers: buildApiHeaders(false, profile.syncKey),
-              }
-            );
+            const knownIds = cachedLocalStatuses
+              .filter((s) => s.syncStatus === 'synced')
+              .map((s) => s.id)
+              .slice(0, 150);
+            const params = new URLSearchParams({
+              codes: codesForStatus.join(','),
+              viewerCode: profile.code,
+            });
+            if (lastStatusesSigRef.current && !forceFullAccountSync) {
+              params.set('knownSig', lastStatusesSigRef.current);
+            }
+            if (knownIds.length > 0) {
+              params.set('knownIds', knownIds.join(','));
+            }
+            const stFeedRes = await fetch(`/api/statuses?${params.toString()}`, {
+              cache: 'no-store',
+              headers: buildApiHeaders(false, profile.syncKey),
+            });
             if (stFeedRes.ok) {
               const stFeed = (await stFeedRes.json()) as {
-                statuses?: StatusItem[];
+                unchanged?: boolean;
+                statusesSig?: string;
+                statuses?: Array<StatusItem & { mediaOmitted?: boolean }>;
                 syncedAuthorCodes?: string[];
               };
-              const reconciled = await reconcileServerStatuses(
-                stFeed.statuses ?? [],
-                stFeed.syncedAuthorCodes ?? codesForStatus
-              );
-              if (reconciled) {
-                didMutateStore = true;
+              if (stFeed.statusesSig) {
+                lastStatusesSigRef.current = stFeed.statusesSig;
+              }
+              if (!stFeed.unchanged) {
+                const localMediaMap = new Map(
+                  cachedLocalStatuses.map((s) => [s.id, s])
+                );
+                const hydratedStatuses: StatusItem[] = (stFeed.statuses ?? []).map(
+                  (item) => {
+                    if (item.mediaOmitted && !item.mediaData) {
+                      const prevLocal = localMediaMap.get(item.id);
+                      if (prevLocal?.mediaData) {
+                        return {
+                          ...item,
+                          mediaType: item.mediaType ?? prevLocal.mediaType,
+                          mediaData: prevLocal.mediaData,
+                          mediaMime: item.mediaMime ?? prevLocal.mediaMime,
+                        };
+                      }
+                    }
+                    return item;
+                  }
+                );
+                const reconciled = await reconcileServerStatuses(
+                  hydratedStatuses,
+                  stFeed.syncedAuthorCodes ?? codesForStatus
+                );
+                if (reconciled) {
+                  didMutateStore = true;
+                }
               }
             }
           } catch {
@@ -4038,8 +4289,7 @@ export default function App() {
         if (
           firebaseUser &&
           isUserVerifiedForCloud(firebaseUser) &&
-          (initialCloudPullUidRef.current !== firebaseUser.uid ||
-            forceFullAccountSync)
+          initialCloudPullUidRef.current !== firebaseUser.uid
         ) {
           initialCloudPullUidRef.current = firebaseUser.uid;
           try {
@@ -4111,12 +4361,32 @@ export default function App() {
   useEffect(() => {
     if (!isOnline || !profile) return;
     void syncPendingMessages(true);
+    if (wsConnected && !isTabVisible) {
+      const handleWakeOnly = () => {
+        if (document.visibilityState === 'visible') {
+          void syncPendingMessages(false);
+        }
+      };
+      window.addEventListener('focus', handleWakeOnly);
+      document.addEventListener('visibilitychange', handleWakeOnly);
+      return () => {
+        window.removeEventListener('focus', handleWakeOnly);
+        document.removeEventListener('visibilitychange', handleWakeOnly);
+      };
+    }
+    const intervalMs = wsConnected
+      ? ecoMode
+        ? 45_000
+        : 25_000
+      : ecoMode
+      ? 35_000
+      : 8_000;
     const timer = window.setInterval(() => {
       void syncPendingMessages(false);
-    }, ecoMode ? 35_000 : 8_000);
+    }, intervalMs);
     const handleWakeSync = () => {
       if (document.visibilityState === 'visible') {
-        void syncPendingMessages(true);
+        void syncPendingMessages(false);
       }
     };
     window.addEventListener('focus', handleWakeSync);
@@ -4127,7 +4397,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleWakeSync);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ecoMode, isOnline, profile?.code, profile?.syncKey]);
+  }, [ecoMode, isOnline, isTabVisible, profile?.code, profile?.syncKey, wsConnected]);
 
   // Récupération dynamique des serveurs STUN/TURN pour WebRTC
   useEffect(() => {
@@ -4305,9 +4575,9 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [typingPeersByContact]);
 
-  // Fetch presence (online / last seen) for contacts
+  // Fetch presence (online / last seen) for contacts (paused when hidden; slowed when WS active)
   useEffect(() => {
-    if (!isOnline || !profile?.code) return;
+    if (!isOnline || !profile?.code || !isTabVisible) return;
     const codes = Array.from(
       new Set(
         contacts
@@ -4338,13 +4608,13 @@ export default function App() {
     void loadPresence();
     const interval = window.setInterval(
       () => void loadPresence(),
-      ecoMode ? 60_000 : 25_000
+      wsConnected || ecoMode ? 60_000 : 25_000
     );
     return () => {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [contacts, ecoMode, isOnline, profile?.code]);
+  }, [contacts, ecoMode, isOnline, isTabVisible, profile?.code, wsConnected]);
 
   const selectedContact = useMemo(
     () => contacts.find((c) => c.id === selectedContactId) ?? null,

@@ -10,9 +10,11 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import * as webpush from 'web-push';
 import { WebSocketServer, type WebSocket } from 'ws';
+import zlib from 'zlib';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const SERVER_BOOT_ID = crypto.randomBytes(6).toString('hex');
 
 type AttachmentType = 'image' | 'audio' | 'video' | 'file';
 
@@ -2420,6 +2422,35 @@ async function startServer() {
     next();
   });
 
+  app.use('/api', (req, res, next) => {
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    if (req.method !== 'HEAD' && /\bgzip\b/i.test(acceptEnc)) {
+      const origJson = res.json.bind(res);
+      res.json = ((body: unknown) => {
+        if (res.headersSent || res.getHeader('Content-Encoding')) {
+          return origJson(body);
+        }
+        try {
+          const jsonStr = JSON.stringify(body);
+          if (jsonStr && jsonStr.length >= 768) {
+            const compressed = zlib.gzipSync(Buffer.from(jsonStr, 'utf8'), {
+              level: zlib.constants.Z_BEST_SPEED,
+            });
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('Vary', 'Accept-Encoding');
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Content-Length', String(compressed.length));
+            return res.send(compressed);
+          }
+        } catch {
+          // fallback to uncompressed JSON
+        }
+        return origJson(body);
+      }) as typeof res.json;
+    }
+    next();
+  });
+
   const largeJsonParser = express.json({ limit: '25mb' });
   const standardJsonParser = express.json({ limit: '2mb' });
   const largeMediaPaths = new Set([
@@ -4464,6 +4495,77 @@ async function startServer() {
     });
   });
 
+  const computeAccountServerTag = (account: AccountRecord, now: number): string => {
+    const cert = isCertificationActiveForCode(account.code);
+    const latestReq =
+      [...certificationRequestStore].reverse().find((r) => r.code === account.code) ??
+      null;
+    const contactPart = account.contacts
+      .map(
+        (c) =>
+          `${c.code}:${c.name}:${c.lastMessageAt}:${c.pinnedMessageId ?? ''}:${
+            c.members?.length ?? 0
+          }:${c.isPremium ? 1 : 0}:${c.avatarData?.length ?? 0}`
+      )
+      .join('|');
+    const msgPart = account.messages
+      .map((m) => {
+        const reactCount = m.reactions
+          ? Object.values(m.reactions).reduce((a, r) => a + r.length, 0)
+          : 0;
+        const voteCount = m.poll
+          ? m.poll.options.reduce((a, o) => a + (o.votes?.length ?? 0), 0)
+          : 0;
+        return `${m.id}:${m.status}:${m.editedAt ?? 0}:${
+          m.deletedForEveryone ? 1 : 0
+        }:${reactCount}:${voteCount}`;
+      })
+      .join('|');
+    const statusCodes = [
+      account.code,
+      ...account.contacts.map((c) => c.code.toUpperCase()),
+    ];
+    const statusPart = statusCodes
+      .flatMap((cCode) =>
+        (statusStore.get(cCode) ?? [])
+          .filter((s) => s.expiresAt > now)
+          .map((s) => `${s.id}:${s.likes?.length ?? 0}:${s.views?.length ?? 0}`)
+      )
+      .join('|');
+    let acceptedInvCount = 0;
+    for (const inv of friendInvitationsStore.values()) {
+      if (
+        inv.status === 'accepted' &&
+        (inv.fromCode === account.code || inv.toCode === account.code)
+      ) {
+        acceptedInvCount += 1;
+      }
+    }
+    const raw = [
+      account.name,
+      account.nameUpdatedAt ?? 0,
+      cert.isPremium ? 1 : 0,
+      cert.expired ? 1 : 0,
+      cert.revoked ? 1 : 0,
+      account.badgeHidden ? 1 : 0,
+      cert.certificationMethod ?? '',
+      cert.premiumExpiresAt ?? 0,
+      account.appTheme ?? 'emerald',
+      account.avatarData?.length ?? 0,
+      account.bio ?? '',
+      account.city ?? '',
+      account.mood ?? '',
+      (account.interests ?? []).join(','),
+      account.rencontreVisible !== false ? 1 : 0,
+      latestReq?.status ?? '',
+      acceptedInvCount,
+      contactPart,
+      msgPart,
+      statusPart,
+    ].join('#');
+    return crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16);
+  };
+
   // Synchronisation multi-appareils pour un même compte
   app.post('/api/accounts/sync', (req, res) => {
     const body = req.body as {
@@ -4479,6 +4581,9 @@ async function startServer() {
       interests?: string[];
       mood?: string;
       rencontreVisible?: boolean;
+      skipPayload?: boolean;
+      knownServerBootId?: string;
+      knownServerTag?: string;
       contacts?: Array<ServerContactItem & { wallpaperData?: string }>;
       messages?: ServerChatMessageItem[];
       statuses?: ServerStatusItem[];
@@ -4520,6 +4625,68 @@ async function startServer() {
       typeof req.headers['x-ondes-device-id'] === 'string'
         ? req.headers['x-ondes-device-id'].trim().slice(0, 64)
         : undefined;
+
+    if (body.skipPayload === true) {
+      if (body.knownServerBootId !== SERVER_BOOT_ID) {
+        res.json({
+          needsFullSync: true,
+          serverBootId: SERVER_BOOT_ID,
+          serverTime: now,
+        });
+        return;
+      }
+      const currentTag = computeAccountServerTag(account, now);
+      account.lastSeenAt = now;
+      lastSeenByCode.set(account.code.toUpperCase(), now);
+      if (body.knownServerTag && body.knownServerTag === currentTag) {
+        res.json({
+          unchanged: true,
+          serverBootId: SERVER_BOOT_ID,
+          serverTag: currentTag,
+          serverTime: now,
+        });
+        return;
+      }
+    }
+
+    // Vérifier avant toute écriture si des pièces jointes omises existent bien en mémoire serveur
+    if (Array.isArray(body.messages)) {
+      const existingById = new Map(account.messages.map((m) => [m.id, m]));
+      for (const m of body.messages) {
+        if (m && m.attachmentData === '__OMITTED_CACHED__') {
+          const prev = existingById.get(m.id);
+          if (body.knownServerBootId !== SERVER_BOOT_ID || !prev?.attachmentData) {
+            res.json({
+              needsFullSync: true,
+              serverBootId: SERVER_BOOT_ID,
+              serverTime: now,
+            });
+            return;
+          }
+          m.attachmentData = prev.attachmentData;
+        }
+      }
+    }
+    if (Array.isArray(body.statuses)) {
+      const existingStById = new Map(
+        (statusStore.get(account.code) ?? []).map((s) => [s.id, s])
+      );
+      for (const s of body.statuses) {
+        if (s && s.mediaData === '__OMITTED_CACHED__') {
+          const prevSt = existingStById.get(s.id);
+          if (body.knownServerBootId !== SERVER_BOOT_ID || !prevSt?.mediaData) {
+            res.json({
+              needsFullSync: true,
+              serverBootId: SERVER_BOOT_ID,
+              serverTime: now,
+            });
+            return;
+          }
+          s.mediaData = prevSt.mediaData;
+        }
+      }
+    }
+
     let serverStateMutated = false;
 
     // Fusionner les contacts
@@ -4945,6 +5112,8 @@ async function startServer() {
       }),
       messages: sanitizeMessagesForAccountResponse(account.code, account.messages),
       statuses: [...myStatuses, ...contactStatuses],
+      serverBootId: SERVER_BOOT_ID,
+      serverTag: computeAccountServerTag(account, now),
       serverTime: now,
     });
   });
@@ -6673,9 +6842,56 @@ async function startServer() {
     }
 
     collected.sort((a, b) => b.createdAt - a.createdAt);
+    const statusesSig = crypto
+      .createHash('sha1')
+      .update(
+        collected
+          .map(
+            (s) =>
+              `${s.id}:${s.likes?.length ?? 0}:${s.views?.length ?? 0}:${
+                s.authorName ?? ''
+              }:${s.authorPremium ? 1 : 0}`
+          )
+          .join('|')
+      )
+      .digest('hex')
+      .slice(0, 16);
+
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (
+      typeof req.query.knownSig === 'string' &&
+      req.query.knownSig === statusesSig
+    ) {
+      res.json({
+        unchanged: true,
+        statusesSig,
+        serverTime: now,
+        syncedAuthorCodes: Array.from(codeSet),
+      });
+      return;
+    }
+
+    const knownIdSet = new Set(
+      typeof req.query.knownIds === 'string'
+        ? req.query.knownIds
+            .split(',')
+            .map((id) => id.trim())
+            .filter(Boolean)
+            .slice(0, 200)
+        : []
+    );
+
+    const responseStatuses = collected.map((s) => {
+      if (knownIdSet.has(s.id) && s.mediaData) {
+        const { mediaData: _omitted, ...rest } = s;
+        return { ...rest, mediaOmitted: true };
+      }
+      return s;
+    });
+
     res.json({
-      statuses: collected,
+      statuses: responseStatuses,
+      statusesSig,
       serverTime: now,
       syncedAuthorCodes: Array.from(codeSet),
     });
@@ -8429,6 +8645,12 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
     server: httpServer,
     path: '/ws',
     maxPayload: 256 * 1024,
+    perMessageDeflate: {
+      threshold: 1024,
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+      concurrencyLimit: 10,
+    },
   });
   wss.on('connection', (ws, req) => {
     if (process.env.NODE_ENV === 'production') {
@@ -8874,7 +9096,19 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        maxAge: '7d',
+        etag: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
       const indexFile = path.join(distPath, 'index.html');
       if (fs.existsSync(indexFile)) {

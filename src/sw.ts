@@ -69,12 +69,12 @@ registerRoute(
   ({ url, request }) =>
     url.origin === swSelf.location.origin &&
     request.destination !== 'document' &&
-    /\.(?:png|svg|ico|webp|woff2?)$/i.test(url.pathname),
+    /\.(?:png|jpe?g|svg|ico|webp|woff2?)$/i.test(url.pathname),
   new CacheFirst({
     cacheName: 'ondes-static-assets',
     plugins: [
       new ExpirationPlugin({
-        maxEntries: 60,
+        maxEntries: 120,
         maxAgeSeconds: 60 * 60 * 24 * 30,
       }),
       new CacheableResponsePlugin({

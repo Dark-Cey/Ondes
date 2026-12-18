@@ -976,17 +976,27 @@ export async function reconcileServerStatuses(
 
     const localLikesKey = (local.likes ?? []).map((c) => c.toUpperCase()).sort().join(',');
     const remoteLikesKey = (remote.likes ?? []).map((c) => c.toUpperCase()).sort().join(',');
+    const localViewsLen = local.views?.length ?? 0;
+    const remoteViewsLen = remote.views?.length ?? 0;
     if (
       local.syncStatus !== 'synced' ||
       local.authorName !== remote.authorName ||
       Boolean(local.authorPremium) !== Boolean(remote.authorPremium) ||
-      localLikesKey !== remoteLikesKey
+      localLikesKey !== remoteLikesKey ||
+      remoteViewsLen > localViewsLen
     ) {
       toPut.push({
         ...local,
         ...remote,
         authorCode: localCode,
         syncStatus: 'synced',
+        mediaType: remote.mediaType ?? local.mediaType,
+        mediaData: remote.mediaData ?? local.mediaData,
+        mediaMime: remote.mediaMime ?? local.mediaMime,
+        views:
+          remote.views && remote.views.length >= localViewsLen
+            ? remote.views
+            : local.views,
       });
       changed = true;
     }

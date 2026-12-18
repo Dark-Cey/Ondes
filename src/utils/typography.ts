@@ -82,12 +82,38 @@ function isValidFontSize(val: string | null): val is FontSizeId {
   return val === 'sm' || val === 'md' || val === 'lg' || val === 'xl';
 }
 
+export function isMobilePhoneDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const minDim = Math.min(width, height);
+  const isCoarsePointer =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const uaMobile =
+    typeof navigator !== 'undefined' &&
+    /Android|webOS|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+      navigator.userAgent
+    ) &&
+    !/iPad|Tablet|PlayBook|Silk/i.test(navigator.userAgent);
+
+  // Smartphones en portrait (< 640 px) ou smartphones en paysage (écran tactile avec petit côté < 600 px)
+  // Les tablettes (>= 640 px et petit côté >= 600 px) et les PC restent sur 'md' (Normal).
+  if (width < 640) return true;
+  if ((isCoarsePointer || uaMobile) && minDim < 600) return true;
+  return false;
+}
+
+export function getDefaultFontSizeForDevice(): FontSizeId {
+  return isMobilePhoneDevice() ? 'sm' : 'md';
+}
+
 export function getTypographyPreferences(): TypographyPreferences {
   if (typeof window === 'undefined') {
     return { fontFamily: 'modern', fontSize: 'md' };
   }
   let fontFamily: FontFamilyId = 'modern';
-  let fontSize: FontSizeId = 'md';
+  let fontSize: FontSizeId = getDefaultFontSizeForDevice();
   try {
     const rawFamily = window.localStorage.getItem(STORAGE_FONT_FAMILY_KEY);
     if (isValidFontFamily(rawFamily)) fontFamily = rawFamily;
@@ -98,6 +124,15 @@ export function getTypographyPreferences(): TypographyPreferences {
     // ignore storage access issues
   }
   return { fontFamily, fontSize };
+}
+
+export function hasCustomFontSizePreference(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return isValidFontSize(window.localStorage.getItem(STORAGE_FONT_SIZE_KEY));
+  } catch {
+    return false;
+  }
 }
 
 export function applyTypographyPreferences(
@@ -129,8 +164,12 @@ export function setTypographyPreferences(
   };
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(STORAGE_FONT_FAMILY_KEY, next.fontFamily);
-      window.localStorage.setItem(STORAGE_FONT_SIZE_KEY, next.fontSize);
+      if (patch.fontFamily !== undefined) {
+        window.localStorage.setItem(STORAGE_FONT_FAMILY_KEY, next.fontFamily);
+      }
+      if (patch.fontSize !== undefined) {
+        window.localStorage.setItem(STORAGE_FONT_SIZE_KEY, next.fontSize);
+      }
     } catch {
       // ignore storage errors
     }

@@ -4,7 +4,10 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LanguageProvider } from './utils/i18n.tsx';
-import { applyTypographyPreferences } from './utils/typography.ts';
+import {
+  applyTypographyPreferences,
+  hasCustomFontSizePreference,
+} from './utils/typography.ts';
 import { preloadCustomRingtone } from './utils/ringtone.ts';
 import './index.css';
 
@@ -19,6 +22,12 @@ const updateSW = registerSW({
 });
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.addEventListener('resize', () => {
+    if (!hasCustomFontSizePreference()) {
+      applyTypographyPreferences();
+    }
+  });
+
   const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
   let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
   if (!canonicalLink) {

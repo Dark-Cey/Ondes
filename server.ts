@@ -2430,20 +2430,32 @@ async function startServer() {
         if (res.headersSent || res.getHeader('Content-Encoding')) {
           return origJson(body);
         }
+        let jsonStr: string | undefined;
         try {
-          const jsonStr = JSON.stringify(body);
-          if (jsonStr && jsonStr.length >= 768) {
-            const compressed = zlib.gzipSync(Buffer.from(jsonStr, 'utf8'), {
-              level: zlib.constants.Z_BEST_SPEED,
-            });
+          jsonStr = JSON.stringify(body);
+        } catch {
+          return origJson(body);
+        }
+        if (jsonStr && jsonStr.length >= 1024 && jsonStr.length <= 1_048_576) {
+          const payload = Buffer.from(jsonStr, 'utf8');
+          zlib.gzip(payload, { level: zlib.constants.Z_BEST_SPEED }, (err, compressed) => {
+            if (res.headersSent || res.writableEnded || res.destroyed) return;
+            if (err || !compressed) {
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(payload);
+              return;
+            }
             res.setHeader('Content-Encoding', 'gzip');
             res.setHeader('Vary', 'Accept-Encoding');
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
             res.setHeader('Content-Length', String(compressed.length));
-            return res.send(compressed);
-          }
-        } catch {
-          // fallback to uncompressed JSON
+            res.end(compressed);
+          });
+          return res;
+        }
+        if (jsonStr && jsonStr.length > 1_048_576) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          return res.end(jsonStr);
         }
         return origJson(body);
       }) as typeof res.json;
@@ -8637,9 +8649,9 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
   });
 
   const httpServer = http.createServer(app);
-  httpServer.headersTimeout = 15_000;
-  httpServer.requestTimeout = 30_000;
-  httpServer.keepAliveTimeout = 10_000;
+  httpServer.keepAliveTimeout = 120_000;
+  httpServer.headersTimeout = 125_000;
+  httpServer.requestTimeout = 60_000;
 
   const wss = new WebSocketServer({
     server: httpServer,
@@ -8649,7 +8661,7 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
       threshold: 1024,
       serverNoContextTakeover: true,
       clientNoContextTakeover: true,
-      concurrencyLimit: 10,
+      concurrencyLimit: 4,
     },
   });
   wss.on('connection', (ws, req) => {
@@ -9128,6 +9140,9 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
     persistStateNow();
     process.exit(0);
   };
+  process.on('unhandledRejection', (reason) => {
+    console.error('[server] Unhandled rejection:', reason);
+  });
   process.once('SIGTERM', handleShutdown);
   process.once('SIGINT', handleShutdown);
 }

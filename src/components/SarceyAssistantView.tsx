@@ -499,7 +499,7 @@ function getOfflineGuideReply(
     topic = 'auth';
   } else if (hasAny('repertoire', 'annuaire', 'directory', 'verzeichnis', '通讯录')) {
     topic = 'directory';
-  } else if (hasAny('short', 'tiktok', '短视频')) {
+  } else if (hasAny('canal', 'canaux', 'channel', 'kanal', 'kanale', '频道', 'short', 'tiktok', '短视频')) {
     topic = 'shorts';
   } else if (hasAny('statut', '24h', 'story', 'status', '动态')) {
     topic = 'status';
@@ -795,7 +795,7 @@ function buildLocalizedTopicAnswer(
       case 'directory':
         return `The **Directory** tab stores all your Ondes contacts:\n1. Open **Directory** and enter your contact's name and **OND-XXXX** code (or scan their QR card).\n2. Saved OND contacts appear directly in **Chats** so you can start a conversation in one tap.`;
       case 'shorts':
-        return `In the **Shorts** tab, you can:\n1. Paste a TikTok link (*tiktok.com* or *vm.tiktok.com*) via **Add TikTok** (internet required).\n2. Import your own short videos (.mp4, .webm) via **Local video** to watch even offline.\n3. Share any Short in a chat or as a QR code (**ONDESH1:**).`;
+        return `In the **Channels** tab (Telegram-style), you can:\n1. Tap **Create** to open your own public channel with a **@handle** and description.\n2. Publish your own videos (MP4, WebM, MOV up to 25 MB), **YouTube/TikTok links**, or text announcements.\n3. Subscribe to other creators' channels, react with emojis, and share posts in your chats.`;
       case 'status':
         return `To post or refresh a 24-hour status:\n1. Tap **My status** in the *24h Statuses* bar above your chats (supports text, photo, or voice memo, plus heart likes).\n2. If statuses look out of sync between devices, tap **Refresh** in the top bar.`;
       case 'multidevice':
@@ -848,7 +848,7 @@ function buildLocalizedTopicAnswer(
       case 'directory':
         return `Im Tab **Verzeichnis** speichern Sie alle Ondes-Kontakte:\n1. Öffnen Sie **Verzeichnis** und geben Sie Name und **OND-XXXX**-Code ein (oder scannen Sie den QR-Code).\n2. Gespeicherte Kontakte erscheinen direkt unter **Chats** für den Start mit einem Tipp.`;
       case 'shorts':
-        return `Im Tab **Shorts** können Sie:\n1. Einen TikTok-Link (*tiktok.com* oder *vm.tiktok.com*) über **TikTok hinzufügen** einfügen (Internet nötig).\n2. Eigene Kurzvideos (.mp4, .webm) über **Lokales Video** importieren und auch offline abspielen.\n3. Jeden Short im Chat oder als QR-Code (**ONDESH1:**) teilen.`;
+        return `Im Tab **Kanäle** (wie bei Telegram) können Sie:\n1. Über **Erstellen** einen eigenen Kanal mit **@Handle** und Beschreibung anlegen.\n2. Eigene Videos (MP4, WebM, MOV bis 25 MB), **YouTube-/TikTok-Links** oder Textbeiträge veröffentlichen.\n3. Andere Kanäle abonnieren, mit Emojis reagieren und Beiträge im Chat teilen.`;
       case 'status':
         return `Um einen 24-Stunden-Status zu posten oder zu aktualisieren:\n1. Tippen Sie auf **Mein Status** in der Leiste *24h-Status* über Ihren Chats (Text, Foto oder Sprachmemo, mit Herz-Likes).\n2. Bei Verzögerungen zwischen Geräten tippen Sie oben auf **Aktualisieren**.`;
       case 'multidevice':
@@ -901,7 +901,7 @@ function buildLocalizedTopicAnswer(
       case 'directory':
         return `**通讯录** 标签用于保存你的所有 Ondes 联系人：\n1. 打开 **通讯录**，输入对方姓名和 **OND-XXXX** 编号（或扫描对方二维码）。\n2. 保存后，联系人会直接出现在 **聊天** 列表中，点击即可开始对话。`;
       case 'shorts':
-        return `在 **短视频 (Shorts)** 标签中，你可以：\n1. 通过 **添加 TikTok** 粘贴 TikTok 链接（需联网）。\n2. 通过 **本地视频** 导入自己的短视频（.mp4、.webm），无网络也能播放。\n3. 将任意短视频分享到聊天或生成二维码（**ONDESH1:**）。`;
+        return `在 **频道** 标签中（类似 Telegram 频道），你可以：\n1. 点击 **创建** 建立自己的公开频道，设置 **@用户名** 和简介。\n2. 发布本地视频（MP4、WebM、MOV，最大 25 MB）、**YouTube / TikTok 链接** 或文字公告。\n3. 订阅其他创作者的频道、发送表情回应并分享到聊天中。`;
       case 'status':
         return `发布或刷新 24 小时动态：\n1. 点击聊天列表上方 *24小时动态* 栏中的 **我的动态**（支持文字、照片、语音备忘录及爱心点赞）。\n2. 若多设备间动态未同步，可点击顶部 **刷新** 按钮。`;
       case 'multidevice':
@@ -952,7 +952,7 @@ function buildLocalizedTopicAnswer(
     case 'directory':
       return `L’onglet **Répertoire** sert à enregistrer tous vos contacts Ondes :\n1. Ouvrez **Répertoire** puis saisissez le nom et le code **OND-XXXX** de votre correspondant (ou scannez son QR).\n2. Une fois enregistrés, vos contacts OND apparaissent directement dans l’écran **Chats** pour démarrer une discussion en un clic.`;
     case 'shorts':
-      return `Dans l’onglet **Shorts**, vous pouvez :\n1. Coller un lien TikTok (*tiktok.com* ou *vm.tiktok.com*) via **Ajouter TikTok** (internet requis).\n2. Importer vos propres vidéos courtes (.mp4, .webm) via **Vidéo locale** pour les lire même hors ligne.\n3. Partager n’importe quel Short dans une discussion ou en QR code (**ONDESH1:**).`;
+      return `Dans l’onglet **Canaux** (façon Telegram), vous pouvez :\n1. Cliquer sur **Créer** pour lancer votre propre canal public avec un **@identifiant** et une description.\n2. Publier vos propres vidéos (MP4, WebM, MOV jusqu’à 25 Mo), des liens **YouTube / TikTok** ou des annonces texte.\n3. Vous abonner aux canaux d’autres créateurs, réagir et partager les publications dans vos discussions.`;
     case 'status':
       return `Pour publier ou actualiser un statut valable 24 heures :\n1. Touchez **Mon statut** dans le bandeau *Statuts 24h* au-dessus de vos contacts (avec texte, photo ou mémo vocal, et possibilité d’aimer avec le cœur).\n2. En cas de décalage entre appareils, touchez **Actualiser** dans la barre du haut ou sur le bandeau des statuts.`;
     case 'multidevice':

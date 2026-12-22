@@ -290,6 +290,37 @@ interface ServerShortItem {
   createdAt: number;
 }
 
+interface ServerChannel {
+  id: string;
+  handle: string;
+  name: string;
+  description: string;
+  ownerCode: string;
+  ownerName: string;
+  subscribers: string[];
+  createdAt: number;
+  lastPostAt: number;
+}
+
+type ServerChannelMediaKind = 'video' | 'tiktok' | 'youtube' | 'link' | 'none';
+
+interface ServerChannelPost {
+  id: string;
+  channelId: string;
+  authorCode: string;
+  authorName: string;
+  caption: string;
+  mediaKind: ServerChannelMediaKind;
+  mediaUrl?: string;
+  mediaMime?: string;
+  mediaSize?: number;
+  externalId?: string;
+  thumbnailUrl?: string;
+  views: number;
+  reactions: Record<string, string[]>;
+  createdAt: number;
+}
+
 interface ServerAuthCredential {
   authUid: string;
   provider: 'email' | 'phone';
@@ -356,6 +387,12 @@ try {
 const STATE_FILE = path.join(DATA_DIR, 'ondes-server-state.json');
 const LEGACY_TMP_STATE_FILE = path.join(os.tmpdir(), 'ondes-server-state.json');
 const VAPID_KEYS_FILE = path.join(DATA_DIR, 'vapid-keys.json');
+const CHANNEL_MEDIA_DIR = path.join(DATA_DIR, 'channel-media');
+try {
+  fs.mkdirSync(CHANNEL_MEDIA_DIR, { recursive: true });
+} catch {
+  // ignore mkdir errors at startup
+}
 const CERTIFICATION_MOMO_NUMBER = '+242 06 428 33 08';
 const CERTIFICATION_PRICE_FCFA = 1500;
 const CERTIFICATION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -387,6 +424,8 @@ const accountByCode = new Map<string, AccountRecord>();
 const hydratedDirectoryByCode = new Map<string, HydratedDirectoryEntry>();
 const codeByNormalizedName = new Map<string, string>();
 const shortsStore: ServerShortItem[] = [];
+const channelsStore = new Map<string, ServerChannel>();
+const channelPostsStore: ServerChannelPost[] = [];
 const ackStore = new Map<string, ServerAckEvent[]>();
 const callSignalStore = new Map<string, ServerCallSignal[]>();
 const callHistoryByCode = new Map<string, ServerCallLogItem[]>();
@@ -1870,6 +1909,8 @@ function loadStateFromDisk() {
       statuses?: Array<[string, ServerStatusItem[]]>;
       accounts?: AccountRecord[];
       shorts?: ServerShortItem[];
+      channels?: ServerChannel[];
+      channelPosts?: ServerChannelPost[];
       certifications?: Array<
         [
           string,
@@ -1913,6 +1954,20 @@ function loadStateFromDisk() {
     }
     if (Array.isArray(parsed.shorts)) {
       shortsStore.push(...parsed.shorts);
+    }
+    if (Array.isArray(parsed.channels)) {
+      for (const ch of parsed.channels) {
+        if (ch && typeof ch.id === 'string' && typeof ch.name === 'string' && typeof ch.ownerCode === 'string') {
+          channelsStore.set(ch.id, ch);
+        }
+      }
+    }
+    if (Array.isArray(parsed.channelPosts)) {
+      for (const p of parsed.channelPosts) {
+        if (p && typeof p.id === 'string' && typeof p.channelId === 'string') {
+          channelPostsStore.push(p);
+        }
+      }
     }
     if (Array.isArray(parsed.certifications)) {
       for (const [k, v] of parsed.certifications) {
@@ -2009,6 +2064,8 @@ function buildStateSnapshot() {
     statuses: Array.from(statusStore.entries()),
     accounts: Array.from(accountByCode.values()),
     shorts: shortsStore.slice(-100),
+    channels: Array.from(channelsStore.values()).slice(-500),
+    channelPosts: channelPostsStore.slice(-1000),
     certifications: Array.from(certificationByCode.entries()),
     certificationRequests: certificationRequestStore.slice(-200),
     groups: Array.from(groupsStore.values()).slice(-200),
@@ -2339,10 +2396,10 @@ async function startServer() {
           "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
           "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
           "font-src 'self' data: https://fonts.gstatic.com",
-          "img-src 'self' data: blob: https://*.googleusercontent.com https://*.tiktokcdn.com https://*.tiktokcdn-us.com https://p16-sign-va.tiktokcdn.com https://www.tiktok.com",
-          "media-src 'self' data: blob:",
+          "img-src 'self' data: blob: https://*.googleusercontent.com https://*.tiktokcdn.com https://*.tiktokcdn-us.com https://p16-sign-va.tiktokcdn.com https://www.tiktok.com https://i.ytimg.com https://img.youtube.com",
+          "media-src 'self' data: blob: https:",
           "connect-src 'self' wss: ws: https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.web.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.tiktok.com",
-          "frame-src 'self' https://www.tiktok.com https://accounts.google.com https://*.firebaseapp.com https://*.web.app",
+          "frame-src 'self' https://www.tiktok.com https://www.youtube-nocookie.com https://accounts.google.com https://*.firebaseapp.com https://*.web.app",
           "frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
           "worker-src 'self' blob:",
           "object-src 'none'",
@@ -2471,6 +2528,10 @@ async function startServer() {
     '/api/statuses',
   ]);
   app.use((req, res, next) => {
+    if (req.path === '/api/channels/upload' && req.method === 'POST') {
+      next();
+      return;
+    }
     if (largeMediaPaths.has(req.path)) {
       largeJsonParser(req, res, next);
       return;
@@ -8117,6 +8178,746 @@ async function startServer() {
     }
 
     res.json({ ok: true, id: shortId, likes: entry.likes, reactions: entry.reactions });
+  });
+
+  // =========================================================================
+  // Canaux façon Telegram (création, abonnements, vidéos sur disque, posts)
+  // =========================================================================
+  const CHANNEL_MEDIA_FILENAME_RE = /^vid-[a-z0-9-]+\.(mp4|webm|mov|m4v|ogv)$/;
+  const CHANNEL_MEDIA_PREFIX = '/api/channels/media/';
+  const MAX_CHANNEL_VIDEO_BYTES = 25 * 1024 * 1024;
+  const ALLOWED_VIDEO_MIMES: Record<string, string> = {
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'video/x-m4v': 'm4v',
+    'video/ogg': 'ogv',
+  };
+  const EXT_TO_VIDEO_MIME: Record<string, string> = {
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    mov: 'video/quicktime',
+    m4v: 'video/x-m4v',
+    ogv: 'video/ogg',
+  };
+  const CHANNEL_REACTIONS = new Set(['❤️', '🔥', '👏', '😂', '😮']);
+
+  const normalizeChannelHandle = (raw: string): string =>
+    raw
+      .trim()
+      .toLowerCase()
+      .replace(/^@+/, '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9_-]+/g, '')
+      .slice(0, 28);
+
+  const extractYouTubeId = (rawUrl: string): string | null => {
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      const host = parsed.hostname.toLowerCase();
+      let candidate = '';
+      if (host === 'youtu.be') {
+        candidate = parsed.pathname.split('/').filter(Boolean)[0] ?? '';
+      } else if (
+        host === 'youtube.com' ||
+        host === 'www.youtube.com' ||
+        host === 'm.youtube.com' ||
+        host === 'www.youtube-nocookie.com'
+      ) {
+        if (parsed.pathname === '/watch') {
+          candidate = parsed.searchParams.get('v') ?? '';
+        } else {
+          const parts = parsed.pathname.split('/').filter(Boolean);
+          if (parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') {
+            candidate = parts[1] ?? '';
+          }
+        }
+      }
+      return /^[a-zA-Z0-9_-]{11}$/.test(candidate) ? candidate : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const safeDeleteChannelMediaFile = (mediaUrl?: string) => {
+    if (!mediaUrl || !mediaUrl.startsWith(CHANNEL_MEDIA_PREFIX)) return;
+    const filename = path.basename(mediaUrl.slice(CHANNEL_MEDIA_PREFIX.length));
+    if (!CHANNEL_MEDIA_FILENAME_RE.test(filename)) return;
+    const target = path.join(CHANNEL_MEDIA_DIR, filename);
+    fs.promises.unlink(target).catch(() => {});
+  };
+
+  const enrichChannel = (ch: ServerChannel) => {
+    const ownerAcc = accountByCode.get(ch.ownerCode);
+    const cert = isCertificationActiveForCode(ch.ownerCode);
+    const postCount = channelPostsStore.filter((p) => p.channelId === ch.id).length;
+    return {
+      id: ch.id,
+      handle: ch.handle,
+      name: ch.name,
+      description: ch.description,
+      ownerCode: ch.ownerCode,
+      ownerName: ownerAcc?.name || ch.ownerName,
+      ownerPremium: cert.isPremium,
+      subscribers: ch.subscribers,
+      subscriberCount: ch.subscribers.length,
+      postCount,
+      createdAt: ch.createdAt,
+      lastPostAt: ch.lastPostAt,
+    };
+  };
+
+  const enrichChannelPost = (p: ServerChannelPost) => {
+    const ch = channelsStore.get(p.channelId);
+    const cert = isCertificationActiveForCode(p.authorCode);
+    return {
+      ...p,
+      channelName: ch?.name ?? 'Canal Ondes',
+      channelHandle: ch?.handle ?? '',
+      authorPremium: cert.isPremium,
+    };
+  };
+
+  app.get('/api/channels/media/:filename', (req, res) => {
+    const rawName = path.basename(String(req.params.filename || '').trim());
+    if (!CHANNEL_MEDIA_FILENAME_RE.test(rawName)) {
+      res.status(400).end('Invalid media name');
+      return;
+    }
+    const ext = rawName.split('.').pop()?.toLowerCase() ?? 'mp4';
+    const contentType = EXT_TO_VIDEO_MIME[ext] ?? 'application/octet-stream';
+    const filePath = path.join(CHANNEL_MEDIA_DIR, rawName);
+
+    fs.stat(filePath, (err, stat) => {
+      if (err || !stat.isFile()) {
+        res.status(404).end('Video not found');
+        return;
+      }
+      const total = stat.size;
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Disposition', 'inline');
+
+      const range = req.headers.range;
+      if (range) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+        if (!match) {
+          res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+          return;
+        }
+        const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+        const end = match[2] ? Math.min(Number.parseInt(match[2], 10), total - 1) : total - 1;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= total) {
+          res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+          return;
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        fs.createReadStream(filePath, { start, end }).pipe(res);
+        return;
+      }
+
+      res.setHeader('Content-Length', String(total));
+      fs.createReadStream(filePath).pipe(res);
+    });
+  });
+
+  app.post('/api/channels/upload', (req, res) => {
+    const ip = getClientIp(req);
+    if (!checkBoundedRateLimit(apiRouteRateLimitMap, `channel-upload:${ip}`, 20, 60_000)) {
+      res.setHeader('Retry-After', '60');
+      res.status(429).json({ error: 'Trop de vidéos envoyées. Patientez une minute.' });
+      return;
+    }
+
+    const ownerCode = String(
+      req.headers['x-ondes-owner-code'] || req.query.ownerCode || ''
+    )
+      .trim()
+      .toUpperCase();
+    const channelId = String(
+      req.headers['x-ondes-channel-id'] || req.query.channelId || ''
+    ).trim();
+    const originalFilename = String(
+      req.headers['x-ondes-filename'] || req.query.filename || ''
+    ).trim();
+
+    const authCheck = verifyCallerForCode(req, ownerCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    const channel = channelsStore.get(channelId);
+    if (!channel) {
+      res.status(404).json({ error: 'Canal introuvable.' });
+      return;
+    }
+    if (channel.ownerCode.toUpperCase() !== ownerCode) {
+      res.status(403).json({ error: 'Seul le créateur du canal peut publier ici.' });
+      return;
+    }
+
+    const rawContentType = String(req.headers['content-type'] || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    let ext = ALLOWED_VIDEO_MIMES[rawContentType] ?? '';
+    if (!ext && originalFilename) {
+      const candidateExt = originalFilename.split('.').pop()?.toLowerCase() ?? '';
+      if (EXT_TO_VIDEO_MIME[candidateExt]) {
+        ext = candidateExt;
+      }
+    }
+    if (!ext) {
+      res.status(400).json({
+        error: 'Format vidéo non pris en charge (utilisez MP4, WebM, MOV, M4V ou OGV).',
+      });
+      return;
+    }
+
+    const contentLength = Number(req.headers['content-length'] || 0);
+    if (Number.isFinite(contentLength) && contentLength > MAX_CHANNEL_VIDEO_BYTES) {
+      res.status(413).json({ error: 'Vidéo trop volumineuse (maximum 25 Mo).' });
+      return;
+    }
+
+    try {
+      fs.mkdirSync(CHANNEL_MEDIA_DIR, { recursive: true });
+    } catch {
+      res.status(500).json({ error: 'Stockage média indisponible.' });
+      return;
+    }
+
+    const mediaId = `vid-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
+    const finalName = `${mediaId}.${ext}`;
+    const tmpPath = path.join(CHANNEL_MEDIA_DIR, `.tmp-${finalName}`);
+    const finalPath = path.join(CHANNEL_MEDIA_DIR, finalName);
+
+    const out = fs.createWriteStream(tmpPath);
+    let received = 0;
+    let finished = false;
+
+    const cleanup = () => {
+      try {
+        out.destroy();
+      } catch {
+        // ignore
+      }
+      fs.promises.unlink(tmpPath).catch(() => {});
+    };
+
+    const fail = (status: number, message: string) => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      if (!res.headersSent) {
+        res.status(status).json({ error: message });
+      }
+    };
+
+    req.on('data', (chunk: Buffer) => {
+      if (finished) return;
+      received += chunk.length;
+      if (received > MAX_CHANNEL_VIDEO_BYTES) {
+        req.pause();
+        fail(413, 'Vidéo trop volumineuse (maximum 25 Mo).');
+        return;
+      }
+      if (!out.write(chunk)) {
+        req.pause();
+        out.once('drain', () => {
+          if (!finished) req.resume();
+        });
+      }
+    });
+
+    req.on('aborted', () => {
+      fail(400, 'Envoi de la vidéo interrompu.');
+    });
+
+    req.on('error', () => {
+      fail(500, 'Erreur lors de la réception de la vidéo.');
+    });
+
+    out.on('error', () => {
+      fail(500, 'Erreur d’écriture de la vidéo sur le serveur.');
+    });
+
+    req.on('end', () => {
+      if (finished) return;
+      if (received === 0) {
+        fail(400, 'Le fichier vidéo est vide.');
+        return;
+      }
+      out.end(() => {
+        if (finished) return;
+        fs.rename(tmpPath, finalPath, (renameErr) => {
+          if (renameErr) {
+            fail(500, 'Impossible de finaliser la vidéo.');
+            return;
+          }
+          finished = true;
+          res.status(201).json({
+            ok: true,
+            mediaUrl: `${CHANNEL_MEDIA_PREFIX}${finalName}`,
+            mediaMime: EXT_TO_VIDEO_MIME[ext] ?? 'video/mp4',
+            mediaSize: received,
+          });
+        });
+      });
+    });
+  });
+
+  app.get('/api/channels', (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    let channels = Array.from(channelsStore.values()).map(enrichChannel);
+    if (q) {
+      channels = channels.filter(
+        (ch) =>
+          ch.name.toLowerCase().includes(q) ||
+          ch.handle.toLowerCase().includes(q) ||
+          ch.description.toLowerCase().includes(q) ||
+          ch.ownerName.toLowerCase().includes(q)
+      );
+    }
+    channels.sort((a, b) => (b.lastPostAt || b.createdAt) - (a.lastPostAt || a.createdAt));
+
+    const channelIds = q ? new Set(channels.map((c) => c.id)) : null;
+    const posts = [...channelPostsStore]
+      .filter((p) => !channelIds || channelIds.has(p.channelId))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 150)
+      .map(enrichChannelPost);
+
+    res.json({ channels, posts });
+  });
+
+  app.get('/api/channels/:id/posts', (req, res) => {
+    const channelId = String(req.params.id || '').trim();
+    const channel = channelsStore.get(channelId);
+    if (!channel) {
+      res.status(404).json({ error: 'Canal introuvable.' });
+      return;
+    }
+    const posts = channelPostsStore
+      .filter((p) => p.channelId === channelId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 200)
+      .map(enrichChannelPost);
+    res.json({ channel: enrichChannel(channel), posts });
+  });
+
+  app.post('/api/channels', (req, res) => {
+    const ip = getClientIp(req);
+    if (!checkBoundedRateLimit(apiRouteRateLimitMap, `channels-create:${ip}`, 15, 60_000)) {
+      res.setHeader('Retry-After', '60');
+      res.status(429).json({ error: 'Trop de créations de canaux. Patientez une minute.' });
+      return;
+    }
+    const body = req.body as {
+      ownerCode?: string;
+      ownerName?: string;
+      name?: string;
+      handle?: string;
+      description?: string;
+    };
+    const ownerCode = typeof body?.ownerCode === 'string' ? body.ownerCode.trim().toUpperCase() : '';
+    const authCheck = verifyCallerForCode(req, ownerCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+
+    const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 60) : '';
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Donnez un nom de canal d’au moins 2 caractères.' });
+      return;
+    }
+    const description =
+      typeof body?.description === 'string' ? body.description.trim().slice(0, 280) : '';
+
+    const ownedCount = Array.from(channelsStore.values()).filter(
+      (c) => c.ownerCode.toUpperCase() === ownerCode
+    ).length;
+    if (ownedCount >= 10) {
+      res.status(400).json({ error: 'Limite de 10 canaux atteinte pour ce compte.' });
+      return;
+    }
+
+    const requestedHandle = normalizeChannelHandle(
+      typeof body?.handle === 'string' && body.handle.trim() ? body.handle : name
+    );
+    let handle = requestedHandle.length >= 3 ? requestedHandle : `canal-${crypto.randomBytes(2).toString('hex')}`;
+    const existingHandles = new Set(
+      Array.from(channelsStore.values()).map((c) => c.handle.toLowerCase())
+    );
+    if (existingHandles.has(handle)) {
+      if (typeof body?.handle === 'string' && body.handle.trim()) {
+        res.status(409).json({ error: `L’identifiant @${handle} est déjà pris.` });
+        return;
+      }
+      handle = `${handle.slice(0, 22)}-${crypto.randomBytes(2).toString('hex')}`;
+    }
+
+    const now = Date.now();
+    const ownerAcc = accountByCode.get(ownerCode);
+    const channel: ServerChannel = {
+      id: `ch-${now.toString(36)}-${crypto.randomBytes(4).toString('hex')}`,
+      handle,
+      name,
+      description,
+      ownerCode,
+      ownerName:
+        ownerAcc?.name ||
+        (typeof body?.ownerName === 'string' && body.ownerName.trim()
+          ? body.ownerName.trim().slice(0, 60)
+          : ownerCode),
+      subscribers: [ownerCode],
+      createdAt: now,
+      lastPostAt: now,
+    };
+
+    channelsStore.set(channel.id, channel);
+    if (channelsStore.size > 500) {
+      const oldest = Array.from(channelsStore.values()).sort(
+        (a, b) => a.lastPostAt - b.lastPostAt
+      )[0];
+      if (oldest) channelsStore.delete(oldest.id);
+    }
+    schedulePersist();
+    res.status(201).json({ ok: true, channel: enrichChannel(channel) });
+  });
+
+  app.delete('/api/channels/:id', (req, res) => {
+    const channelId = String(req.params.id || '').trim();
+    const channel = channelsStore.get(channelId);
+    if (!channel) {
+      res.status(404).json({ error: 'Canal introuvable.' });
+      return;
+    }
+    const callerCode = String(
+      req.query.userCode || (req.body as { userCode?: string } | undefined)?.userCode || ''
+    )
+      .trim()
+      .toUpperCase();
+    const authCheck = verifyCallerForCode(req, callerCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    const isPlatformOwner = (() => {
+      const ownerEmailCred = authCredentialsByKey.get(`email:${OWNER_EMAIL}`);
+      const acc = accountByCode.get(callerCode);
+      return Boolean(
+        acc?.authEmail?.trim().toLowerCase() === OWNER_EMAIL ||
+          (ownerEmailCred && ownerEmailCred.ondesCode.toUpperCase() === callerCode)
+      );
+    })();
+    if (channel.ownerCode.toUpperCase() !== callerCode && !isPlatformOwner) {
+      res.status(403).json({ error: 'Seul le créateur peut supprimer ce canal.' });
+      return;
+    }
+
+    for (let i = channelPostsStore.length - 1; i >= 0; i -= 1) {
+      if (channelPostsStore[i].channelId === channelId) {
+        safeDeleteChannelMediaFile(channelPostsStore[i].mediaUrl);
+        channelPostsStore.splice(i, 1);
+      }
+    }
+    channelsStore.delete(channelId);
+    schedulePersist();
+    res.json({ ok: true, id: channelId });
+  });
+
+  app.post('/api/channels/:id/subscribe', (req, res) => {
+    const channelId = String(req.params.id || '').trim();
+    const channel = channelsStore.get(channelId);
+    if (!channel) {
+      res.status(404).json({ error: 'Canal introuvable.' });
+      return;
+    }
+    const userCode = String(
+      (req.body as { userCode?: string } | undefined)?.userCode || ''
+    )
+      .trim()
+      .toUpperCase();
+    const authCheck = verifyCallerForCode(req, userCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    const set = new Set(channel.subscribers.map((c) => c.toUpperCase()));
+    let subscribed = true;
+    if (channel.ownerCode.toUpperCase() === userCode) {
+      set.add(userCode);
+      subscribed = true;
+    } else if (set.has(userCode)) {
+      set.delete(userCode);
+      subscribed = false;
+    } else {
+      set.add(userCode);
+      subscribed = true;
+    }
+    channel.subscribers = Array.from(set).slice(-5000);
+    schedulePersist();
+    res.json({ ok: true, subscribed, channel: enrichChannel(channel) });
+  });
+
+  app.post('/api/channels/:id/posts', async (req, res) => {
+    const channelId = String(req.params.id || '').trim();
+    const channel = channelsStore.get(channelId);
+    if (!channel) {
+      res.status(404).json({ error: 'Canal introuvable.' });
+      return;
+    }
+    const body = req.body as {
+      authorCode?: string;
+      caption?: string;
+      mediaKind?: ServerChannelMediaKind;
+      mediaUrl?: string;
+      mediaMime?: string;
+      mediaSize?: number;
+    };
+    const authorCode =
+      typeof body?.authorCode === 'string' ? body.authorCode.trim().toUpperCase() : '';
+    const authCheck = verifyCallerForCode(req, authorCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    if (channel.ownerCode.toUpperCase() !== authorCode) {
+      res.status(403).json({ error: 'Seul le créateur du canal peut publier ici.' });
+      return;
+    }
+
+    const caption = typeof body?.caption === 'string' ? body.caption.trim().slice(0, 1200) : '';
+    const requestedKind: ServerChannelMediaKind =
+      body?.mediaKind && ['video', 'tiktok', 'youtube', 'link', 'none'].includes(body.mediaKind)
+        ? body.mediaKind
+        : 'none';
+    const rawMediaUrl = typeof body?.mediaUrl === 'string' ? body.mediaUrl.trim().slice(0, 1000) : '';
+
+    let mediaKind: ServerChannelMediaKind = requestedKind;
+    let mediaUrl: string | undefined;
+    let mediaMime: string | undefined;
+    let mediaSize: number | undefined;
+    let externalId: string | undefined;
+    let thumbnailUrl: string | undefined;
+
+    if (requestedKind === 'video') {
+      if (rawMediaUrl.startsWith(CHANNEL_MEDIA_PREFIX)) {
+        const fname = path.basename(rawMediaUrl.slice(CHANNEL_MEDIA_PREFIX.length));
+        if (!CHANNEL_MEDIA_FILENAME_RE.test(fname)) {
+          res.status(400).json({ error: 'Référence vidéo invalide.' });
+          return;
+        }
+        const fpath = path.join(CHANNEL_MEDIA_DIR, fname);
+        if (!fs.existsSync(fpath)) {
+          res.status(400).json({ error: 'Fichier vidéo introuvable. Réessayez l’envoi.' });
+          return;
+        }
+        mediaUrl = `${CHANNEL_MEDIA_PREFIX}${fname}`;
+        const ext = fname.split('.').pop()?.toLowerCase() ?? 'mp4';
+        mediaMime = EXT_TO_VIDEO_MIME[ext] ?? 'video/mp4';
+        mediaSize =
+          typeof body?.mediaSize === 'number' && body.mediaSize > 0
+            ? Math.min(body.mediaSize, MAX_CHANNEL_VIDEO_BYTES)
+            : fs.statSync(fpath).size;
+      } else if (isSafeHttpsUrl(rawMediaUrl)) {
+        // Also detect YouTube / TikTok automatically if user pasted into video URL
+        const ytId = extractYouTubeId(rawMediaUrl);
+        if (ytId) {
+          mediaKind = 'youtube';
+          externalId = ytId;
+          mediaUrl = `https://www.youtube.com/watch?v=${ytId}`;
+          thumbnailUrl = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+        } else if (/tiktok\.com/i.test(rawMediaUrl)) {
+          try {
+            const resolved = await resolveTikTokUrl(rawMediaUrl);
+            mediaKind = 'tiktok';
+            externalId = resolved.videoId;
+            mediaUrl = resolved.tiktokUrl;
+            thumbnailUrl = isSafeHttpsUrl(resolved.thumbnailUrl) ? resolved.thumbnailUrl : undefined;
+          } catch {
+            res.status(400).json({ error: 'Impossible de charger ce lien TikTok.' });
+            return;
+          }
+        } else {
+          mediaUrl = rawMediaUrl;
+          mediaMime = typeof body?.mediaMime === 'string' ? body.mediaMime.slice(0, 64) : 'video/mp4';
+        }
+      } else {
+        res.status(400).json({ error: 'Fournissez une vidéo valide ou un lien HTTPS.' });
+        return;
+      }
+    } else if (requestedKind === 'tiktok') {
+      try {
+        const resolved = await resolveTikTokUrl(rawMediaUrl);
+        externalId = resolved.videoId;
+        mediaUrl = resolved.tiktokUrl;
+        thumbnailUrl = isSafeHttpsUrl(resolved.thumbnailUrl) ? resolved.thumbnailUrl : undefined;
+      } catch {
+        res.status(400).json({ error: 'Lien TikTok invalide ou inaccessible.' });
+        return;
+      }
+    } else if (requestedKind === 'youtube') {
+      const ytId = extractYouTubeId(rawMediaUrl);
+      if (!ytId) {
+        res.status(400).json({ error: 'Lien YouTube invalide.' });
+        return;
+      }
+      externalId = ytId;
+      mediaUrl = `https://www.youtube.com/watch?v=${ytId}`;
+      thumbnailUrl = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+    } else if (requestedKind === 'link') {
+      if (!isSafeHttpsUrl(rawMediaUrl)) {
+        res.status(400).json({ error: 'Lien HTTPS invalide.' });
+        return;
+      }
+      const ytId = extractYouTubeId(rawMediaUrl);
+      if (ytId) {
+        mediaKind = 'youtube';
+        externalId = ytId;
+        mediaUrl = `https://www.youtube.com/watch?v=${ytId}`;
+        thumbnailUrl = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+      } else if (/tiktok\.com/i.test(rawMediaUrl)) {
+        try {
+          const resolved = await resolveTikTokUrl(rawMediaUrl);
+          mediaKind = 'tiktok';
+          externalId = resolved.videoId;
+          mediaUrl = resolved.tiktokUrl;
+          thumbnailUrl = isSafeHttpsUrl(resolved.thumbnailUrl) ? resolved.thumbnailUrl : undefined;
+        } catch {
+          mediaUrl = rawMediaUrl;
+        }
+      } else {
+        mediaUrl = rawMediaUrl;
+      }
+    } else if (!caption) {
+      res.status(400).json({ error: 'Ajoutez une vidéo, un lien ou un texte.' });
+      return;
+    }
+
+    const now = Date.now();
+    const authorAcc = accountByCode.get(authorCode);
+    const post: ServerChannelPost = {
+      id: `cp-${now.toString(36)}-${crypto.randomBytes(4).toString('hex')}`,
+      channelId,
+      authorCode,
+      authorName: authorAcc?.name || channel.ownerName || authorCode,
+      caption,
+      mediaKind,
+      mediaUrl,
+      mediaMime,
+      mediaSize,
+      externalId,
+      thumbnailUrl,
+      views: 1,
+      reactions: {},
+      createdAt: now,
+    };
+
+    channelPostsStore.push(post);
+    if (channelPostsStore.length > 1000) {
+      const removed = channelPostsStore.splice(0, channelPostsStore.length - 1000);
+      for (const old of removed) {
+        safeDeleteChannelMediaFile(old.mediaUrl);
+      }
+    }
+    channel.lastPostAt = now;
+    schedulePersist();
+    res.status(201).json({
+      ok: true,
+      post: enrichChannelPost(post),
+      channel: enrichChannel(channel),
+    });
+  });
+
+  app.delete('/api/channels/posts/:postId', (req, res) => {
+    const postId = String(req.params.postId || '').trim();
+    const idx = channelPostsStore.findIndex((p) => p.id === postId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Publication introuvable.' });
+      return;
+    }
+    const post = channelPostsStore[idx];
+    const channel = channelsStore.get(post.channelId);
+    const callerCode = String(
+      req.query.userCode || (req.body as { userCode?: string } | undefined)?.userCode || ''
+    )
+      .trim()
+      .toUpperCase();
+    const authCheck = verifyCallerForCode(req, callerCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    const isPlatformOwner = (() => {
+      const ownerEmailCred = authCredentialsByKey.get(`email:${OWNER_EMAIL}`);
+      const acc = accountByCode.get(callerCode);
+      return Boolean(
+        acc?.authEmail?.trim().toLowerCase() === OWNER_EMAIL ||
+          (ownerEmailCred && ownerEmailCred.ondesCode.toUpperCase() === callerCode)
+      );
+    })();
+    if (
+      post.authorCode.toUpperCase() !== callerCode &&
+      channel?.ownerCode.toUpperCase() !== callerCode &&
+      !isPlatformOwner
+    ) {
+      res.status(403).json({ error: 'Action non autorisée.' });
+      return;
+    }
+
+    safeDeleteChannelMediaFile(post.mediaUrl);
+    channelPostsStore.splice(idx, 1);
+    schedulePersist();
+    res.json({ ok: true, id: postId });
+  });
+
+  app.post('/api/channels/posts/:postId/react', (req, res) => {
+    const postId = String(req.params.postId || '').trim();
+    const post = channelPostsStore.find((p) => p.id === postId);
+    if (!post) {
+      res.status(404).json({ error: 'Publication introuvable.' });
+      return;
+    }
+    const body = req.body as { userCode?: string; emoji?: string };
+    const userCode = typeof body?.userCode === 'string' ? body.userCode.trim().toUpperCase() : '';
+    const emoji = typeof body?.emoji === 'string' ? body.emoji.trim().slice(0, 16) : '';
+    if (!CHANNEL_REACTIONS.has(emoji)) {
+      res.status(400).json({ error: 'Réaction invalide.' });
+      return;
+    }
+    const authCheck = verifyCallerForCode(req, userCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    const set = new Set((post.reactions[emoji] ?? []).map((c) => c.toUpperCase()));
+    if (set.has(userCode)) set.delete(userCode);
+    else set.add(userCode);
+    if (set.size === 0) delete post.reactions[emoji];
+    else post.reactions[emoji] = Array.from(set).slice(-500);
+    schedulePersist();
+    res.json({ ok: true, id: postId, reactions: post.reactions });
+  });
+
+  app.post('/api/channels/posts/:postId/view', (req, res) => {
+    const postId = String(req.params.postId || '').trim();
+    const post = channelPostsStore.find((p) => p.id === postId);
+    if (!post) {
+      res.status(404).json({ error: 'Publication introuvable.' });
+      return;
+    }
+    post.views = (post.views || 0) + 1;
+    schedulePersist();
+    res.json({ ok: true, id: postId, views: post.views });
   });
 
   let sharedGeminiClient: GoogleGenAI | null = null;

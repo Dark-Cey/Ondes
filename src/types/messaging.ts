@@ -295,6 +295,43 @@ export interface ShortItem {
   createdAt: number;
 }
 
+export type ChannelMediaKind = 'video' | 'tiktok' | 'youtube' | 'link' | 'none';
+
+export interface ChannelItem {
+  id: string;
+  handle: string;
+  name: string;
+  description: string;
+  ownerCode: string;
+  ownerName: string;
+  ownerPremium?: boolean;
+  subscribers: string[];
+  subscriberCount: number;
+  postCount: number;
+  createdAt: number;
+  lastPostAt: number;
+}
+
+export interface ChannelPost {
+  id: string;
+  channelId: string;
+  channelName: string;
+  channelHandle: string;
+  authorCode: string;
+  authorName: string;
+  authorPremium?: boolean;
+  caption: string;
+  mediaKind: ChannelMediaKind;
+  mediaUrl?: string;
+  mediaMime?: string;
+  mediaSize?: number;
+  externalId?: string;
+  thumbnailUrl?: string;
+  views: number;
+  reactions: Record<string, string[]>;
+  createdAt: number;
+}
+
 export interface ShortCapsulePayload {
   v: 1;
   kind: 'short';

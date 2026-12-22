@@ -23,6 +23,7 @@ import {
   Image as ImageIcon,
   Lock,
   LogIn,
+  Megaphone,
   MessageSquare,
   MoreVertical,
   Palette,
@@ -190,7 +191,7 @@ import { SarceyAssistantView } from './components/SarceyAssistantView';
 import { StatusBar } from './components/StatusBar';
 import { CreateStatusModal } from './components/CreateStatusModal';
 import { StatusViewerModal } from './components/StatusViewerModal';
-import { ShortsView } from './components/ShortsView';
+import { ChannelsView } from './components/ChannelsView';
 import { DirectoryView } from './components/DirectoryView';
 import { RencontreView } from './components/RencontreView';
 import { VerifiedBadge } from './components/VerifiedBadge';
@@ -8344,6 +8345,43 @@ export default function App() {
     }
   };
 
+  const handleSendChannelPostToContact = async (
+    text: string,
+    contactId: string
+  ) => {
+    if (!profile) return;
+    const contact = contacts.find((c) => c.id === contactId);
+    if (!contact) return;
+
+    const now = Date.now();
+    const msg: ChatMessage = {
+      id: crypto.randomUUID(),
+      contactId: contact.id,
+      direction: 'outgoing',
+      senderCode: profile.code,
+      senderName: profile.name,
+      recipientCode: contact.code,
+      text,
+      createdAt: now,
+      transport: 'queue',
+      status: 'pending',
+      encrypted: Boolean(contact.passphrase),
+    };
+
+    await saveMessage(msg);
+    await saveContact({ ...contact, lastMessageAt: now });
+    await reloadStore();
+    setSelectedContactId(contact.id);
+    setActiveTab('chats');
+    setMobileView('thread');
+    if (isOnline) {
+      syncPendingMessages();
+      showNotice(`Publication partagée avec ${contact.name}.`);
+    } else {
+      showNotice(`Publication mise en file d’attente pour ${contact.name}.`);
+    }
+  };
+
   const handleUnlockEncrypted = async (
     msg: ChatMessage,
     passphrase: string
@@ -9015,7 +9053,7 @@ export default function App() {
                 : ''
             }`}
           >
-            {t('nav.shorts')}
+            {t('nav.channels')}
           </button>
           <button
             type="button"
@@ -9814,18 +9852,19 @@ export default function App() {
               onOpenScanner={() => setShowScanner(true)}
             />
           ) : activeTab === 'shorts' ? (
-            <ShortsView
-              shorts={shorts}
-              contacts={contacts}
+            <ChannelsView
               myCode={profile?.code ?? ''}
+              myName={profile?.name ?? ''}
+              isOwnerAccount={isOwnerAccount}
+              contacts={contacts}
               isOnline={isOnline}
               ecoMode={ecoMode}
-              onAddTikTokUrl={handleAddTikTokShort}
-              onAddLocalVideo={handleAddLocalVideoShort}
-              onDeleteShort={handleDeleteShort}
-              onShareShortAsQR={handleShareShortAsQR}
-              onSendShortToContact={handleSendShortToContact}
-              onReactShort={handleReactShort}
+              buildApiHeaders={buildApiHeaders}
+              syncKey={profile?.syncKey}
+              onSendPostToContact={(text, contactId) =>
+                void handleSendChannelPostToContact(text, contactId)
+              }
+              onNotice={showNotice}
             />
           ) : activeTab === 'outbox' ? (
             <OutboxView
@@ -11059,8 +11098,8 @@ export default function App() {
             </button>
             <button
               type="button"
-              aria-label={t('nav.shorts')}
-              title={t('nav.shorts')}
+              aria-label={t('nav.channels')}
+              title={t('nav.channels')}
               onClick={() => setActiveTab('shorts')}
               className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-0.5 transition-colors ${
                 activeTab === 'shorts'
@@ -11071,9 +11110,9 @@ export default function App() {
               {activeTab === 'shorts' && (
                 <span className="absolute top-0 inset-x-3 h-0.5 rounded-full bg-teal-700 dark:bg-teal-400" />
               )}
-              <Film className="h-[19px] w-[19px] shrink-0" strokeWidth={2.2} />
+              <Megaphone className="h-[19px] w-[19px] shrink-0" strokeWidth={2.2} />
               <span className="max-w-full truncate text-[10px] leading-none tracking-tight">
-                {t('nav.shorts')}
+                {t('nav.channels')}
               </span>
             </button>
             {showOutboxTab && (

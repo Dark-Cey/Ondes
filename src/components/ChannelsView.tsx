@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  Download,
   ExternalLink,
   Eye,
   Film,
@@ -227,6 +228,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   const [errorBanner, setErrorBanner] = useState('');
   const [sharePostId, setSharePostId] = useState<string | null>(null);
   const [certifyingChannelId, setCertifyingChannelId] = useState<string | null>(null);
+  const [downloadingPostId, setDownloadingPostId] = useState<string | null>(null);
   const [loadedMediaIds, setLoadedMediaIds] = useState<Record<string, boolean>>({});
   const viewedPostIdsRef = useRef<Set<string>>(new Set());
 
@@ -696,6 +698,65 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       return;
     }
     setSelectedVideoFile(file);
+  };
+
+  const buildVideoDownloadFilename = (post: ChannelPost): string => {
+    const extMatch = /\.([a-z0-9]{2,5})(?:[?#]|$)/i.exec(post.mediaUrl || '');
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'mp4';
+    const rawLabel = (post.caption || post.channelName || 'ondes-video')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+    return `${rawLabel || 'ondes-video'}.${ext}`;
+  };
+
+  const handleDownloadVideo = async (post: ChannelPost) => {
+    if (!post.mediaUrl || downloadingPostId === post.id) return;
+    if (!isOnline) {
+      onNotice?.('Connexion internet requise pour télécharger cette vidéo.');
+      return;
+    }
+
+    const fileName = buildVideoDownloadFilename(post);
+    if (isLocalChannelMediaUrl(post.mediaUrl)) {
+      const baseSlug = fileName.replace(/\.[^.]+$/, '');
+      const downloadUrl = `${post.mediaUrl}?download=1&name=${encodeURIComponent(baseSlug)}`;
+      setDownloadingPostId(post.id);
+      try {
+        const check = await fetch(downloadUrl, { method: 'HEAD' });
+        if (!check.ok) {
+          onNotice?.('Ce fichier vidéo n’est plus disponible sur le serveur.');
+          return;
+        }
+        const a = document.createElement('a');
+        a.href = downloadUrl;
+        a.download = fileName;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        onNotice?.('Téléchargement de la vidéo lancé…');
+      } catch {
+        onNotice?.('Impossible de télécharger cette vidéo pour le moment.');
+      } finally {
+        setDownloadingPostId(null);
+      }
+      return;
+    }
+
+    const safeLink = safeHttpsUrl(post.mediaUrl);
+    if (!safeLink) return;
+    const a = document.createElement('a');
+    a.href = safeLink;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.download = fileName;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   };
 
   const isSelectedOwner = Boolean(
@@ -1461,18 +1522,57 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                         })}
                       </div>
 
-                      {contacts.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSharePostId((prev) => (prev === post.id ? null : post.id))
-                          }
-                          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                        >
-                          <Send className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
-                          <span>Partager</span>
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {post.mediaKind === 'video' &&
+                          (isLocalChannelMediaUrl(post.mediaUrl) || safeLink) && (
+                            <button
+                              type="button"
+                              disabled={!isOnline || downloadingPostId === post.id}
+                              onClick={() => void handleDownloadVideo(post)}
+                              aria-label="Télécharger la vidéo"
+                              title="Télécharger cette vidéo sur votre appareil"
+                              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-500 hover:bg-teal-50 dark:hover:bg-teal-950/40 disabled:opacity-50"
+                            >
+                              {downloadingPostId === post.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700 dark:text-teal-400" />
+                              ) : (
+                                <Download className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                              )}
+                              <span>Télécharger</span>
+                              {post.mediaSize ? (
+                                <span className="hidden sm:inline text-[10px] text-slate-400 tabular-nums">
+                                  ({formatFileSize(post.mediaSize)})
+                                </span>
+                              ) : null}
+                            </button>
+                          )}
+
+                        {(post.mediaKind === 'youtube' || post.mediaKind === 'tiktok') &&
+                          safeLink && (
+                            <a
+                              href={safeLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-500 hover:bg-teal-50 dark:hover:bg-teal-950/40"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                              <span>Ouvrir</span>
+                            </a>
+                          )}
+
+                        {contacts.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSharePostId((prev) => (prev === post.id ? null : post.id))
+                            }
+                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <Send className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                            <span>Partager</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {sharePostId === post.id && contacts.length > 0 && (

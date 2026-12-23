@@ -943,7 +943,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       try {
         const check = await fetch(downloadUrl, { method: 'HEAD' });
         if (!check.ok) {
-          onNotice?.('Ce fichier vidéo n’est plus disponible sur le serveur.');
+          onNotice?.('Problème avec la vidéo.');
           return;
         }
         const a = document.createElement('a');
@@ -1773,14 +1773,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                         <div className="mx-4 mb-2 flex flex-col items-center justify-center gap-2 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/35 px-4 py-6 text-center">
                           <AlertCircle className="h-6 w-6 text-amber-600 dark:text-amber-400" />
                           <p className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                            {videoErrors[post.id] === 'missing'
-                              ? 'Fichier vidéo introuvable sur le serveur'
-                              : 'Impossible de lire cette vidéo sur cet appareil'}
+                            Problème avec la vidéo
                           </p>
                           <p className="max-w-sm text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-                            {videoErrors[post.id] === 'missing'
-                              ? 'Sur l’hébergement gratuit Render, les fichiers envoyés directement sont effacés à chaque redémarrage ou mise à jour. Pour qu’une vidéo reste lisible en permanence, publiez-la plutôt via un lien YouTube (même en « non répertorié »).'
-                              : 'Vérifiez votre connexion internet ou essayez de télécharger la vidéo pour la lire localement.'}
+                            Impossible de charger cette vidéo pour le moment.
                           </p>
                           <button
                             type="button"

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   AlertCircle,
   ArrowLeft,
@@ -14,6 +15,7 @@ import {
   MessageSquareText,
   Plus,
   Radio,
+  RefreshCw,
   Search,
   Send,
   ShieldCheck,
@@ -36,8 +38,10 @@ import {
   deleteChannelInCloud,
   deleteChannelPostInCloud,
   fetchChannelsAndPostsFromCloud,
+  formatFriendlyChannelError,
   incrementChannelPostViewInCloud,
   setChannelCertifiedInCloud,
+  subscribeChannelsAndPostsInCloud,
   toggleChannelPostReactionInCloud,
   toggleChannelSubscriptionInCloud,
 } from '../utils/firebaseChannels';
@@ -47,6 +51,7 @@ import { VerifiedBadge } from './VerifiedBadge';
 interface ChannelsViewProps {
   myCode: string;
   myName: string;
+  firebaseUser?: User | null;
   isOwnerAccount?: boolean;
   contacts: Contact[];
   isOnline: boolean;
@@ -186,6 +191,7 @@ function writeCache(channels: ChannelItem[], posts: ChannelPost[]) {
 export const ChannelsView: React.FC<ChannelsViewProps> = ({
   myCode,
   myName,
+  firebaseUser = null,
   isOwnerAccount = false,
   contacts,
   isOnline,
@@ -199,6 +205,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   const initialCache = useMemo(() => readCache(), []);
   const [channels, setChannels] = useState<ChannelItem[]>(initialCache.channels);
   const [posts, setPosts] = useState<ChannelPost[]>(initialCache.posts);
+  const [currentAuthUid, setCurrentAuthUid] = useState<string>(firebaseUser?.uid ?? '');
   const [loading, setLoading] = useState(false);
   const [listTab, setListTab] = useState<ListTab>('feed');
   const [searchQuery, setSearchQuery] = useState('');
@@ -244,27 +251,141 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     return () => URL.revokeObjectURL(url);
   }, [selectedVideoFile]);
 
-  const fetchChannels = useCallback(async () => {
+  const legacyMigratedRef = useRef(false);
+  const authUidKey = firebaseUser?.uid ?? '';
+  const firebaseUserRef = useRef<User | null>(firebaseUser);
+  const onNoticeRef = useRef(onNotice);
+  useEffect(() => {
+    firebaseUserRef.current = firebaseUser;
+    onNoticeRef.current = onNotice;
+    if (firebaseUser?.uid) {
+      setCurrentAuthUid(firebaseUser.uid);
+    }
+  }, [firebaseUser, onNotice]);
+
+  const migrateLegacyLocalChannels = useCallback(
+    async (cloudChannels: ChannelItem[]) => {
+      if (legacyMigratedRef.current || !myUpper || !isOnline) return;
+      legacyMigratedRef.current = true;
+      const legacyMine = initialCache.channels.filter((ch) => {
+        if (ch.ownerUid) return false;
+        if (ch.ownerCode.trim().toUpperCase() !== myUpper) return false;
+        return !cloudChannels.some(
+          (cc) =>
+            cc.id === ch.id ||
+            (cc.handle && ch.handle && cc.handle.toLowerCase() === ch.handle.toLowerCase()) ||
+            cc.name.trim().toLowerCase() === ch.name.trim().toLowerCase()
+        );
+      });
+      if (legacyMine.length === 0) return;
+      let migratedCount = 0;
+      for (const old of legacyMine.slice(0, 5)) {
+        try {
+          await createChannelInCloud({
+            name: old.name,
+            handle: old.handle,
+            description: old.description || '',
+            ownerCode: myCode,
+            ownerName: myName || old.ownerName || myCode,
+            preferredUser: firebaseUserRef.current,
+          });
+          migratedCount += 1;
+        } catch {
+          // ignore individual migration error
+        }
+      }
+      if (migratedCount > 0) {
+        onNoticeRef.current?.(
+          migratedCount === 1
+            ? 'Votre ancien canal a été synchronisé dans le cloud.'
+            : `${migratedCount} anciens canaux ont été synchronisés dans le cloud.`
+        );
+      }
+    },
+    [initialCache.channels, isOnline, myCode, myName, myUpper]
+  );
+
+  const migrateRef = useRef(migrateLegacyLocalChannels);
+  useEffect(() => {
+    migrateRef.current = migrateLegacyLocalChannels;
+  }, [migrateLegacyLocalChannels]);
+
+  const fetchChannels = useCallback(
+    async (manual = false) => {
+      if (!isOnline) return;
+      setLoading(true);
+      setErrorBanner('');
+      try {
+        const cloudData = await fetchChannelsAndPostsFromCloud(
+          myCode,
+          firebaseUserRef.current
+        );
+        if (cloudData) {
+          setCurrentAuthUid(cloudData.authUid);
+          setChannels(cloudData.channels);
+          setPosts(cloudData.posts);
+          writeCache(cloudData.channels, cloudData.posts);
+          void migrateRef.current(cloudData.channels);
+          if (manual) {
+            onNoticeRef.current?.('Canaux synchronisés.');
+          }
+        }
+      } catch (err) {
+        setErrorBanner(
+          formatFriendlyChannelError(
+            err,
+            'Impossible de rafraîchir les canaux pour le moment.'
+          )
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [isOnline, myCode]
+  );
+
+  // Real-time cross-device sync via Firestore onSnapshot
+  useEffect(() => {
     if (!isOnline) return;
     setLoading(true);
     setErrorBanner('');
-    try {
-      const cloudData = await fetchChannelsAndPostsFromCloud(myCode);
-      if (cloudData) {
+    const unsub = subscribeChannelsAndPostsInCloud({
+      myCode,
+      preferredUser: firebaseUserRef.current,
+      onUpdate: (cloudData) => {
+        setCurrentAuthUid(cloudData.authUid);
         setChannels(cloudData.channels);
         setPosts(cloudData.posts);
         writeCache(cloudData.channels, cloudData.posts);
-      }
-    } catch {
-      setErrorBanner('Impossible de rafraîchir les canaux pour le moment.');
-    } finally {
-      setLoading(false);
-    }
-  }, [isOnline, myCode]);
+        setLoading(false);
+        void migrateRef.current(cloudData.channels);
+      },
+      onError: (err) => {
+        setLoading(false);
+        setErrorBanner(
+          formatFriendlyChannelError(
+            err,
+            'Impossible de synchroniser les canaux en temps réel.'
+          )
+        );
+      },
+    });
+    return () => {
+      unsub();
+    };
+  }, [authUidKey, isOnline, myCode]);
 
+  // Refresh when app returns to foreground
   useEffect(() => {
-    void fetchChannels();
-  }, [fetchChannels]);
+    if (!isOnline) return;
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchChannels(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [fetchChannels, isOnline]);
 
   const selectedChannel = useMemo(
     () => channels.find((c) => c.id === selectedChannelId) ?? null,
@@ -330,9 +451,9 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       setPosts((prev) =>
         prev.map((p) => (p.id === postId ? { ...p, views: p.views + 1 } : p))
       );
-      void incrementChannelPostViewInCloud(postId);
+      void incrementChannelPostViewInCloud(postId, firebaseUser);
     },
-    [isOnline]
+    [firebaseUser, isOnline]
   );
 
   const handleCreateChannel = async (e: React.FormEvent) => {
@@ -355,6 +476,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
         name: newName.trim(),
         handle: newHandle.trim(),
         description: newDesc.trim(),
+        preferredUser: firebaseUser,
       });
       setChannels((prev) => {
         const next = [created, ...prev.filter((c) => c.id !== created.id)];
@@ -371,9 +493,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       onNotice?.(`Canal « ${created.name} » créé et sauvegardé !`);
     } catch (err) {
       setCreateError(
-        err instanceof Error && err.message.length < 180
-          ? err.message
-          : 'Impossible de créer ce canal pour le moment.'
+        formatFriendlyChannelError(
+          err,
+          'Impossible de créer ce canal pour le moment.'
+        )
       );
     } finally {
       setCreating(false);
@@ -386,7 +509,11 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       (s) => s.toUpperCase() === myUpper
     );
     try {
-      const res = await toggleChannelSubscriptionInCloud(channel.id, currentlySub);
+      const res = await toggleChannelSubscriptionInCloud(
+        channel.id,
+        currentlySub,
+        firebaseUser
+      );
       setChannels((prev) => {
         const next = prev.map((c) => {
           if (c.id !== channel.id) return c;
@@ -407,15 +534,17 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
           ? `Abonné à « ${channel.name} »`
           : `Désabonné de « ${channel.name} »`
       );
-    } catch {
-      onNotice?.('Impossible de mettre à jour l’abonnement.');
+    } catch (err) {
+      onNotice?.(
+        formatFriendlyChannelError(err, 'Impossible de mettre à jour l’abonnement.')
+      );
     }
   };
 
   const handleDeleteChannel = async (channel: ChannelItem) => {
     if (!myCode || !isOnline) return;
     try {
-      await deleteChannelInCloud(channel.id);
+      await deleteChannelInCloud(channel.id, firebaseUser);
       const nextChannels = channels.filter((c) => c.id !== channel.id);
       const nextPosts = posts.filter((p) => p.channelId !== channel.id);
       setChannels(nextChannels);
@@ -424,8 +553,13 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       setSelectedChannelId(null);
       setMobileShowPane(false);
       onNotice?.(`Canal « ${channel.name} » supprimé.`);
-    } catch {
-      onNotice?.('Suppression impossible (réservée au créateur ou propriétaire).');
+    } catch (err) {
+      onNotice?.(
+        formatFriendlyChannelError(
+          err,
+          'Suppression impossible (réservée au créateur ou propriétaire).'
+        )
+      );
     }
   };
 
@@ -434,7 +568,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     setCertifyingChannelId(channel.id);
     const nextCertified = !channel.isCertified;
     try {
-      await setChannelCertifiedInCloud(channel.id, nextCertified);
+      await setChannelCertifiedInCloud(channel.id, nextCertified, firebaseUser);
       const nextChannels = channels.map((c) =>
         c.id === channel.id
           ? {
@@ -455,8 +589,13 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
           ? `Chaîne « ${channel.name} » certifiée.`
           : `Certification retirée pour « ${channel.name} ».`
       );
-    } catch {
-      onNotice?.('Seul le propriétaire d’Ondes vérifié peut certifier une chaîne.');
+    } catch (err) {
+      onNotice?.(
+        formatFriendlyChannelError(
+          err,
+          'Seul le propriétaire d’Ondes vérifié peut certifier une chaîne.'
+        )
+      );
     } finally {
       setCertifyingChannelId(null);
     }
@@ -609,6 +748,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
         mediaSize,
         externalId,
         thumbnailUrl,
+        preferredUser: firebaseUser,
       });
 
       const nextPosts = [createdPost, ...posts];
@@ -633,7 +773,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       onNotice?.('Publié dans le canal !');
     } catch (err) {
       setComposerError(
-        err instanceof Error ? err.message : 'Erreur lors de la publication.'
+        formatFriendlyChannelError(err, 'Erreur lors de la publication.')
       );
     } finally {
       setPublishing(false);
@@ -647,7 +787,8 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
         post.id,
         emoji,
         myCode,
-        post.reactionCounts
+        post.reactionCounts,
+        firebaseUser
       );
       setPosts((prev) =>
         prev.map((p) =>
@@ -668,7 +809,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   const handleDeletePost = async (post: ChannelPost) => {
     if (!myCode || !isOnline) return;
     try {
-      await deleteChannelPostInCloud(post.id, post.channelId);
+      await deleteChannelPostInCloud(post.id, post.channelId, firebaseUser);
       const nextPosts = posts.filter((p) => p.id !== post.id);
       const nextChannels = channels.map((c) =>
         c.id === post.channelId
@@ -679,8 +820,8 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       setChannels(nextChannels);
       writeCache(nextChannels, nextPosts);
       onNotice?.('Publication supprimée.');
-    } catch {
-      onNotice?.('Suppression impossible.');
+    } catch (err) {
+      onNotice?.(formatFriendlyChannelError(err, 'Suppression impossible.'));
     }
   };
 
@@ -759,8 +900,15 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     a.remove();
   };
 
-  const isSelectedOwner = Boolean(
+  const isSelectedOwnerByUid = Boolean(
+    selectedChannel && currentAuthUid && selectedChannel.ownerUid === currentAuthUid
+  );
+  const isSelectedOwnerByCode = Boolean(
     selectedChannel && myUpper && selectedChannel.ownerCode.toUpperCase() === myUpper
+  );
+  const isSelectedOwner = isSelectedOwnerByUid || (isSelectedOwnerByCode && !selectedChannel?.ownerUid);
+  const isSelectedOwnerDifferentSession = Boolean(
+    selectedChannel && isSelectedOwnerByCode && selectedChannel.ownerUid && currentAuthUid && selectedChannel.ownerUid !== currentAuthUid
   );
   const isSelectedSubscribed = Boolean(
     selectedChannel &&
@@ -792,17 +940,29 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setCreateError('');
-                setShowCreateModal(true);
-              }}
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 transition-colors shrink-0 whitespace-nowrap"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Créer</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={!isOnline || loading}
+                onClick={() => void fetchChannels(true)}
+                aria-label="Synchroniser les canaux"
+                title="Synchroniser les canaux"
+                className="flex h-[36px] w-[36px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-teal-600' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateError('');
+                  setShowCreateModal(true);
+                }}
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 transition-colors shrink-0 whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Créer</span>
+              </button>
+            </div>
           </div>
 
           <div className="relative">
@@ -1126,6 +1286,15 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
               <div className="flex items-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{errorBanner}</span>
+              </div>
+            )}
+
+            {isSelectedOwnerDifferentSession && (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>
+                  Ce canal a été créé depuis une autre session : connectez le même compte Google pour y publier ou le supprimer.
+                </span>
               </div>
             )}
 

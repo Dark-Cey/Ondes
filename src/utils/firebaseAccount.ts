@@ -149,7 +149,7 @@ export async function ensureAnonymousSessionCounted(
   }
 }
 
-async function ensurePublicAuthSession(
+export async function ensurePublicAuthSession(
   preferredUser?: User | null,
   options?: { skipAutoRegister?: boolean; ondesCode?: string }
 ): Promise<User | null> {

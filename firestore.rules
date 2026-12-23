@@ -779,6 +779,11 @@ service cloud.firestore {
       }
     }
 
+    match /{path=**}/subscribers/{userId} {
+      allow list: if isSignedIn() &&
+        (resource.data.uid == request.auth.uid || isOwnerAdmin());
+    }
+
     match /channel_posts/{postId} {
       allow get: if isSignedIn() && isValidId(postId) && (
         resource == null ||

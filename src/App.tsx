@@ -9855,6 +9855,7 @@ export default function App() {
             <ChannelsView
               myCode={profile?.code ?? ''}
               myName={profile?.name ?? ''}
+              firebaseUser={firebaseUser}
               isOwnerAccount={isOwnerAccount}
               contacts={contacts}
               isOnline={isOnline}

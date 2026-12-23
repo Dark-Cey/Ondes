@@ -1,6 +1,7 @@
-import { signInAnonymously, type User } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import {
   collection,
+  collectionGroup,
   deleteDoc,
   deleteField,
   doc,
@@ -8,16 +9,16 @@ import {
   getDocs,
   increment,
   limit,
-  orderBy,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
   writeBatch,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
-  auth,
   db,
   handleFirestoreError,
   isFirestoreWritePaused,
@@ -25,6 +26,7 @@ import {
   markFirestoreQuotaExhausted,
   OperationType,
 } from '../firebase';
+import { ensurePublicAuthSession } from './firebaseAccount';
 import type {
   ChannelItem,
   ChannelMediaKind,
@@ -54,20 +56,14 @@ const POSTS_COL = 'channel_posts';
 const LOCAL_SUBS_KEY = 'ondes_channel_subs_v1';
 const LOCAL_REACTIONS_KEY = 'ondes_channel_reactions_v1';
 
-let pendingAnonSignIn: Promise<User | null> | null = null;
-
-export async function ensureChannelAuthUser(): Promise<User | null> {
-  await auth.authStateReady();
-  if (auth.currentUser) return auth.currentUser;
-  if (!pendingAnonSignIn) {
-    pendingAnonSignIn = signInAnonymously(auth)
-      .then((cred) => cred.user)
-      .catch(() => null)
-      .finally(() => {
-        pendingAnonSignIn = null;
-      });
-  }
-  return pendingAnonSignIn;
+export async function ensureChannelAuthUser(
+  preferredUser?: User | null,
+  ondesCode?: string
+): Promise<User | null> {
+  return ensurePublicAuthSession(preferredUser, {
+    ondesCode,
+    skipAutoRegister: true,
+  });
 }
 
 function normalizeHandle(raw: string): string {
@@ -86,6 +82,27 @@ function randomId(prefix: string): string {
   crypto.getRandomValues(bytes);
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   return `${prefix}-${Date.now().toString(36)}-${hex}`;
+}
+
+export function formatFriendlyChannelError(
+  err: unknown,
+  fallback = 'Opération impossible pour le moment.'
+): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+  if (lower.includes('quota') || lower.includes('resource-exhausted')) {
+    return 'Quota quotidien temporairement atteint. Réessayez demain.';
+  }
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    return 'Action non autorisée sur ce canal. Connectez le compte Google utilisé lors de sa création.';
+  }
+  if (lower.includes('unavailable') || lower.includes('offline') || lower.includes('network')) {
+    return 'Connexion instable : réessayez dans quelques instants.';
+  }
+  if (raw && !raw.startsWith('{') && raw.length < 180) {
+    return raw;
+  }
+  return fallback;
 }
 
 export function readLocalSubscribedChannelIds(): Set<string> {
@@ -160,29 +177,127 @@ function reactionCountsToUiMap(
   return result;
 }
 
-export async function fetchChannelsAndPostsFromCloud(myCode: string): Promise<{
+function mapChannelDoc(
+  d: QueryDocumentSnapshot,
+  userUid: string,
+  myCode: string,
+  subIds: Set<string>
+): ChannelItem {
+  const data = d.data();
+  const id = String(data.id || d.id);
+  const isCertified = Boolean(data.isCertified);
+  const ownerCode = String(data.ownerCode || '');
+  const ownerUid = String(data.ownerUid || '');
+  const isOwner = Boolean(
+    (userUid && ownerUid === userUid) ||
+      (myCode && ownerCode.toUpperCase() === myCode.trim().toUpperCase())
+  );
+  if (isOwner) subIds.add(id);
+  return {
+    id,
+    handle: String(data.handle || ''),
+    name: String(data.name || ''),
+    description: String(data.description || ''),
+    ownerCode,
+    ownerName: String(data.ownerName || ''),
+    ownerUid,
+    isCertified,
+    certifiedAt:
+      typeof data.certifiedAtMs === 'number' ? data.certifiedAtMs : undefined,
+    subscribers: isOwner || subIds.has(id) ? [myCode || userUid] : [],
+    subscriberCount: Math.max(0, Number(data.subscriberCount ?? 1)),
+    postCount: Math.max(0, Number(data.postCount ?? 0)),
+    createdAt: Number(data.createdAtMs ?? Date.now()),
+    lastPostAt: Number(data.lastPostAtMs ?? Date.now()),
+  };
+}
+
+function mapPostDoc(
+  d: QueryDocumentSnapshot,
+  certifiedMap: Map<string, boolean>,
+  myCode: string,
+  localReactions: Record<string, string[]>
+): ChannelPost {
+  const data = d.data();
+  const id = String(data.id || d.id);
+  const channelId = String(data.channelId || '');
+  const counts = (data.reactionCounts ?? {}) as CloudReactionCounts;
+  return {
+    id,
+    channelId,
+    channelName: String(data.channelName || 'Canal Ondes'),
+    channelHandle: String(data.channelHandle || ''),
+    channelCertified: Boolean(certifiedMap.get(channelId)),
+    authorCode: String(data.authorCode || ''),
+    authorName: String(data.authorName || ''),
+    authorUid: String(data.authorUid || ''),
+    caption: String(data.caption || ''),
+    mediaKind: (data.mediaKind || 'none') as ChannelMediaKind,
+    mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
+    mediaMime: typeof data.mediaMime === 'string' ? data.mediaMime : undefined,
+    mediaSize: typeof data.mediaSize === 'number' ? data.mediaSize : undefined,
+    externalId: typeof data.externalId === 'string' ? data.externalId : undefined,
+    thumbnailUrl:
+      typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
+    views: Math.max(0, Number(data.views ?? 1)),
+    reactions: reactionCountsToUiMap(counts, id, myCode, localReactions),
+    reactionCounts: counts,
+    createdAt: Number(data.createdAtMs ?? Date.now()),
+  };
+}
+
+export async function fetchUserSubscribedChannelIdsFromCloud(
+  user: User
+): Promise<Set<string>> {
+  const merged = readLocalSubscribedChannelIds();
+  if (isFirestoreWritePaused()) return merged;
+  try {
+    const q = query(
+      collectionGroup(db, 'subscribers'),
+      where('uid', '==', user.uid),
+      limit(200)
+    );
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      const chId = d.data()?.channelId;
+      if (typeof chId === 'string' && chId) {
+        merged.add(chId);
+      }
+    }
+    writeLocalSubscribedChannelIds(merged);
+  } catch (error) {
+    if (isQuotaExhaustedError(error)) markFirestoreQuotaExhausted();
+    // Gracefully keep local subscriptions if collectionGroup index isn't active yet
+  }
+  return merged;
+}
+
+export async function fetchChannelsAndPostsFromCloud(
+  myCode: string,
+  preferredUser?: User | null
+): Promise<{
   channels: ChannelItem[];
   posts: ChannelPost[];
   subscribedIds: Set<string>;
+  authUid: string;
 } | null> {
   if (isFirestoreWritePaused()) return null;
-  const user = await ensureChannelAuthUser();
+  const user = await ensureChannelAuthUser(preferredUser, myCode);
   if (!user) return null;
 
-  const localSubs = readLocalSubscribedChannelIds();
   const localReactions = readLocalPostReactions();
+  const subIds = await fetchUserSubscribedChannelIdsFromCloud(user);
 
   try {
+    // Query without orderBy so no composite index is required across Firestore editions
     const chQuery = query(
       collection(db, CHANNELS_COL),
       where('isPublic', '==', true),
-      orderBy('lastPostAtMs', 'desc'),
       limit(80)
     );
     const postsQuery = query(
       collection(db, POSTS_COL),
       where('isPublic', '==', true),
-      orderBy('createdAtMs', 'desc'),
       limit(120)
     );
 
@@ -191,157 +306,139 @@ export async function fetchChannelsAndPostsFromCloud(myCode: string): Promise<{
       getDocs(postsQuery),
     ]);
 
+    const channels = chSnap.docs
+      .map((d) => mapChannelDoc(d, user.uid, myCode, subIds))
+      .sort((a, b) => b.lastPostAt - a.lastPostAt);
+
     const certifiedMap = new Map<string, boolean>();
-    const channels: ChannelItem[] = [];
-    for (const d of chSnap.docs) {
-      const data = d.data();
-      const id = String(data.id || d.id);
-      const isCertified = Boolean(data.isCertified);
-      certifiedMap.set(id, isCertified);
-      const ownerCode = String(data.ownerCode || '');
-      const isOwner = Boolean(
-        data.ownerUid === user.uid ||
-          (myCode && ownerCode.toUpperCase() === myCode.trim().toUpperCase())
-      );
-      if (isOwner) localSubs.add(id);
-      channels.push({
-        id,
-        handle: String(data.handle || ''),
-        name: String(data.name || ''),
-        description: String(data.description || ''),
-        ownerCode,
-        ownerName: String(data.ownerName || ''),
-        ownerUid: String(data.ownerUid || ''),
-        isCertified,
-        certifiedAt:
-          typeof data.certifiedAtMs === 'number' ? data.certifiedAtMs : undefined,
-        subscribers: isOwner || localSubs.has(id) ? [myCode || user.uid] : [],
-        subscriberCount: Math.max(0, Number(data.subscriberCount ?? 1)),
-        postCount: Math.max(0, Number(data.postCount ?? 0)),
-        createdAt: Number(data.createdAtMs ?? Date.now()),
-        lastPostAt: Number(data.lastPostAtMs ?? Date.now()),
-      });
+    for (const ch of channels) {
+      certifiedMap.set(ch.id, Boolean(ch.isCertified));
     }
 
-    const posts: ChannelPost[] = [];
-    for (const d of postsSnap.docs) {
-      const data = d.data();
-      const id = String(data.id || d.id);
-      const channelId = String(data.channelId || '');
-      const counts = (data.reactionCounts ?? {}) as CloudReactionCounts;
-      posts.push({
-        id,
-        channelId,
-        channelName: String(data.channelName || 'Canal Ondes'),
-        channelHandle: String(data.channelHandle || ''),
-        channelCertified: Boolean(certifiedMap.get(channelId)),
-        authorCode: String(data.authorCode || ''),
-        authorName: String(data.authorName || ''),
-        authorUid: String(data.authorUid || ''),
-        caption: String(data.caption || ''),
-        mediaKind: (data.mediaKind || 'none') as ChannelMediaKind,
-        mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
-        mediaMime: typeof data.mediaMime === 'string' ? data.mediaMime : undefined,
-        mediaSize: typeof data.mediaSize === 'number' ? data.mediaSize : undefined,
-        externalId: typeof data.externalId === 'string' ? data.externalId : undefined,
-        thumbnailUrl:
-          typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
-        views: Math.max(0, Number(data.views ?? 1)),
-        reactions: reactionCountsToUiMap(counts, id, myCode, localReactions),
-        reactionCounts: counts,
-        createdAt: Number(data.createdAtMs ?? Date.now()),
-      });
-    }
+    const posts = postsSnap.docs
+      .map((d) => mapPostDoc(d, certifiedMap, myCode, localReactions))
+      .sort((a, b) => b.createdAt - a.createdAt);
 
-    writeLocalSubscribedChannelIds(localSubs);
-    return { channels, posts, subscribedIds: localSubs };
+    writeLocalSubscribedChannelIds(subIds);
+    return { channels, posts, subscribedIds: subIds, authUid: user.uid };
   } catch (error) {
     if (isQuotaExhaustedError(error)) {
       markFirestoreQuotaExhausted();
       return null;
     }
-    // Fallback without orderBy in case composite index is still building
-    try {
-      const chSnap = await getDocs(
-        query(collection(db, CHANNELS_COL), where('isPublic', '==', true), limit(80))
-      );
-      const postsSnap = await getDocs(
-        query(collection(db, POSTS_COL), where('isPublic', '==', true), limit(120))
-      );
-      const certifiedMap = new Map<string, boolean>();
-      const channels: ChannelItem[] = chSnap.docs
-        .map((d) => {
-          const data = d.data();
-          const id = String(data.id || d.id);
-          const isCertified = Boolean(data.isCertified);
-          certifiedMap.set(id, isCertified);
-          const ownerCode = String(data.ownerCode || '');
-          const isOwner = Boolean(
-            data.ownerUid === user.uid ||
-              (myCode && ownerCode.toUpperCase() === myCode.trim().toUpperCase())
-          );
-          if (isOwner) localSubs.add(id);
-          return {
-            id,
-            handle: String(data.handle || ''),
-            name: String(data.name || ''),
-            description: String(data.description || ''),
-            ownerCode,
-            ownerName: String(data.ownerName || ''),
-            ownerUid: String(data.ownerUid || ''),
-            isCertified,
-            certifiedAt:
-              typeof data.certifiedAtMs === 'number' ? data.certifiedAtMs : undefined,
-            subscribers: isOwner || localSubs.has(id) ? [myCode || user.uid] : [],
-            subscriberCount: Math.max(0, Number(data.subscriberCount ?? 1)),
-            postCount: Math.max(0, Number(data.postCount ?? 0)),
-            createdAt: Number(data.createdAtMs ?? Date.now()),
-            lastPostAt: Number(data.lastPostAtMs ?? Date.now()),
-          };
-        })
+    handleFirestoreError(error, OperationType.LIST, CHANNELS_COL);
+  }
+}
+
+export function subscribeChannelsAndPostsInCloud(params: {
+  myCode: string;
+  preferredUser?: User | null;
+  onUpdate: (data: {
+    channels: ChannelItem[];
+    posts: ChannelPost[];
+    subscribedIds: Set<string>;
+    authUid: string;
+  }) => void;
+  onError?: (err: unknown) => void;
+}): () => void {
+  let cancelled = false;
+  const unsubs: Array<() => void> = [];
+
+  if (isFirestoreWritePaused()) {
+    return () => {};
+  }
+
+  void (async () => {
+    const user = await ensureChannelAuthUser(params.preferredUser, params.myCode);
+    if (!user || cancelled) return;
+
+    let subIds = await fetchUserSubscribedChannelIdsFromCloud(user);
+    if (cancelled) return;
+
+    let latestChannelDocs: QueryDocumentSnapshot[] = [];
+    let latestPostDocs: QueryDocumentSnapshot[] = [];
+    let hasChannels = false;
+    let hasPosts = false;
+
+    const emit = () => {
+      if (cancelled || (!hasChannels && !hasPosts)) return;
+      const localReactions = readLocalPostReactions();
+      // Always merge fresh local subscriptions in case user subscribed/unsubscribed in this tab
+      const currentLocalSubs = readLocalSubscribedChannelIds();
+      for (const id of currentLocalSubs) subIds.add(id);
+
+      const channels = latestChannelDocs
+        .map((d) => mapChannelDoc(d, user.uid, params.myCode, subIds))
         .sort((a, b) => b.lastPostAt - a.lastPostAt);
 
-      const posts: ChannelPost[] = postsSnap.docs
-        .map((d) => {
-          const data = d.data();
-          const id = String(data.id || d.id);
-          const channelId = String(data.channelId || '');
-          const counts = (data.reactionCounts ?? {}) as CloudReactionCounts;
-          return {
-            id,
-            channelId,
-            channelName: String(data.channelName || 'Canal Ondes'),
-            channelHandle: String(data.channelHandle || ''),
-            channelCertified: Boolean(certifiedMap.get(channelId)),
-            authorCode: String(data.authorCode || ''),
-            authorName: String(data.authorName || ''),
-            authorUid: String(data.authorUid || ''),
-            caption: String(data.caption || ''),
-            mediaKind: (data.mediaKind || 'none') as ChannelMediaKind,
-            mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
-            mediaMime: typeof data.mediaMime === 'string' ? data.mediaMime : undefined,
-            mediaSize: typeof data.mediaSize === 'number' ? data.mediaSize : undefined,
-            externalId: typeof data.externalId === 'string' ? data.externalId : undefined,
-            thumbnailUrl:
-              typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
-            views: Math.max(0, Number(data.views ?? 1)),
-            reactions: reactionCountsToUiMap(counts, id, myCode, localReactions),
-            reactionCounts: counts,
-            createdAt: Number(data.createdAtMs ?? Date.now()),
-          };
-        })
+      const certifiedMap = new Map<string, boolean>();
+      for (const ch of channels) {
+        certifiedMap.set(ch.id, Boolean(ch.isCertified));
+      }
+
+      const posts = latestPostDocs
+        .map((d) => mapPostDoc(d, certifiedMap, params.myCode, localReactions))
         .sort((a, b) => b.createdAt - a.createdAt);
 
-      writeLocalSubscribedChannelIds(localSubs);
-      return { channels, posts, subscribedIds: localSubs };
-    } catch (fallbackErr) {
-      if (isQuotaExhaustedError(fallbackErr)) {
-        markFirestoreQuotaExhausted();
-        return null;
+      writeLocalSubscribedChannelIds(subIds);
+      params.onUpdate({
+        channels,
+        posts,
+        subscribedIds: new Set(subIds),
+        authUid: user.uid,
+      });
+    };
+
+    const chQuery = query(
+      collection(db, CHANNELS_COL),
+      where('isPublic', '==', true),
+      limit(80)
+    );
+    const postsQuery = query(
+      collection(db, POSTS_COL),
+      where('isPublic', '==', true),
+      limit(120)
+    );
+
+    const unsubChannels = onSnapshot(
+      chQuery,
+      (snap) => {
+        latestChannelDocs = snap.docs;
+        hasChannels = true;
+        emit();
+      },
+      (err) => {
+        if (isQuotaExhaustedError(err)) markFirestoreQuotaExhausted();
+        params.onError?.(err);
       }
-      handleFirestoreError(fallbackErr, OperationType.LIST, CHANNELS_COL);
+    );
+
+    const unsubPosts = onSnapshot(
+      postsQuery,
+      (snap) => {
+        latestPostDocs = snap.docs;
+        hasPosts = true;
+        emit();
+      },
+      (err) => {
+        if (isQuotaExhaustedError(err)) markFirestoreQuotaExhausted();
+        params.onError?.(err);
+      }
+    );
+
+    unsubs.push(unsubChannels, unsubPosts);
+  })();
+
+  return () => {
+    cancelled = true;
+    for (const u of unsubs) {
+      try {
+        u();
+      } catch {
+        // ignore unsubscribe error
+      }
     }
-  }
+  };
 }
 
 export async function createChannelInCloud(params: {
@@ -350,8 +447,9 @@ export async function createChannelInCloud(params: {
   description: string;
   ownerCode: string;
   ownerName: string;
+  preferredUser?: User | null;
 }): Promise<ChannelItem> {
-  const user = await ensureChannelAuthUser();
+  const user = await ensureChannelAuthUser(params.preferredUser, params.ownerCode);
   if (!user) {
     throw new Error('Connexion requise pour créer un canal permanent.');
   }
@@ -428,9 +526,10 @@ export async function createChannelInCloud(params: {
 
 export async function toggleChannelSubscriptionInCloud(
   channelId: string,
-  currentlySubscribed: boolean
+  currentlySubscribed: boolean,
+  preferredUser?: User | null
 ): Promise<{ subscribed: boolean; subscriberCountDelta: number }> {
-  const user = await ensureChannelAuthUser();
+  const user = await ensureChannelAuthUser(preferredUser);
   if (!user) throw new Error('Session requise.');
   const chRef = doc(db, CHANNELS_COL, channelId);
   const subRef = doc(db, CHANNELS_COL, channelId, 'subscribers', user.uid);
@@ -456,7 +555,6 @@ export async function toggleChannelSubscriptionInCloud(
         updatedAt: serverTimestamp(),
       });
     } else {
-      // Already subscribed on server, sync local flag
       const subs = readLocalSubscribedChannelIds();
       subs.add(channelId);
       writeLocalSubscribedChannelIds(subs);
@@ -480,9 +578,10 @@ export async function toggleChannelSubscriptionInCloud(
 
 export async function setChannelCertifiedInCloud(
   channelId: string,
-  certified: boolean
+  certified: boolean,
+  preferredUser?: User | null
 ): Promise<void> {
-  const user = await ensureChannelAuthUser();
+  const user = await ensureChannelAuthUser(preferredUser);
   if (!user) throw new Error('Connexion propriétaire requise.');
   const chRef = doc(db, CHANNELS_COL, channelId);
   try {
@@ -496,8 +595,11 @@ export async function setChannelCertifiedInCloud(
   }
 }
 
-export async function deleteChannelInCloud(channelId: string): Promise<void> {
-  const user = await ensureChannelAuthUser();
+export async function deleteChannelInCloud(
+  channelId: string,
+  preferredUser?: User | null
+): Promise<void> {
+  const user = await ensureChannelAuthUser(preferredUser);
   if (!user) throw new Error('Session requise.');
   try {
     const postsSnap = await getDocs(
@@ -509,6 +611,10 @@ export async function deleteChannelInCloud(channelId: string): Promise<void> {
     }
     batch.delete(doc(db, CHANNELS_COL, channelId));
     await batch.commit();
+
+    const subs = readLocalSubscribedChannelIds();
+    subs.delete(channelId);
+    writeLocalSubscribedChannelIds(subs);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${CHANNELS_COL}/${channelId}`);
   }
@@ -525,8 +631,9 @@ export async function createChannelPostInCloud(params: {
   mediaSize?: number;
   externalId?: string;
   thumbnailUrl?: string;
+  preferredUser?: User | null;
 }): Promise<ChannelPost> {
-  const user = await ensureChannelAuthUser();
+  const user = await ensureChannelAuthUser(params.preferredUser, params.authorCode);
   if (!user) throw new Error('Session requise pour publier.');
   const postId = randomId('cp');
   const now = Date.now();
@@ -559,7 +666,6 @@ export async function createChannelPostInCloud(params: {
 
   try {
     await setDoc(postRef, payload);
-    // Update parent channel post counter & lastPostAtMs best-effort
     await updateDoc(chRef, {
       postCount: increment(1),
       lastPostAtMs: now,
@@ -594,9 +700,10 @@ export async function createChannelPostInCloud(params: {
 
 export async function deleteChannelPostInCloud(
   postId: string,
-  channelId: string
+  channelId: string,
+  preferredUser?: User | null
 ): Promise<void> {
-  const user = await ensureChannelAuthUser();
+  const user = await ensureChannelAuthUser(preferredUser);
   if (!user) throw new Error('Session requise.');
   try {
     await deleteDoc(doc(db, POSTS_COL, postId));
@@ -609,9 +716,12 @@ export async function deleteChannelPostInCloud(
   }
 }
 
-export async function incrementChannelPostViewInCloud(postId: string): Promise<void> {
+export async function incrementChannelPostViewInCloud(
+  postId: string,
+  preferredUser?: User | null
+): Promise<void> {
   if (isFirestoreWritePaused()) return;
-  const user = await ensureChannelAuthUser();
+  const user = await ensureChannelAuthUser(preferredUser);
   if (!user) return;
   try {
     await updateDoc(doc(db, POSTS_COL, postId), {
@@ -627,7 +737,8 @@ export async function toggleChannelPostReactionInCloud(
   postId: string,
   emoji: string,
   myCode: string,
-  currentCounts: CloudReactionCounts | undefined
+  currentCounts: CloudReactionCounts | undefined,
+  preferredUser?: User | null
 ): Promise<{
   reactions: Record<string, string[]>;
   reactionCounts: CloudReactionCounts;
@@ -636,7 +747,7 @@ export async function toggleChannelPostReactionInCloud(
   if (!key) {
     throw new Error('Réaction non reconnue.');
   }
-  const user = await ensureChannelAuthUser();
+  const user = await ensureChannelAuthUser(preferredUser);
   if (!user) throw new Error('Session requise.');
 
   const localMap = readLocalPostReactions();
@@ -661,7 +772,6 @@ export async function toggleChannelPostReactionInCloud(
     });
   } catch (error) {
     if (isQuotaExhaustedError(error)) markFirestoreQuotaExhausted();
-    // keep optimistic local state
   }
 
   return {

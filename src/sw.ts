@@ -61,7 +61,9 @@ cleanupOutdatedCaches();
 precacheAndRoute((self as unknown as SwGlobalScope).__WB_MANIFEST);
 
 registerRoute(
-  ({ url }) => url.pathname.startsWith('/api/'),
+  ({ url }) =>
+    url.pathname.startsWith('/api/') &&
+    !url.pathname.startsWith('/api/channels/media/'),
   new NetworkOnly()
 );
 

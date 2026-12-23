@@ -245,6 +245,8 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   const [certifyingChannelId, setCertifyingChannelId] = useState<string | null>(null);
   const [downloadingPostId, setDownloadingPostId] = useState<string | null>(null);
   const [loadedMediaIds, setLoadedMediaIds] = useState<Record<string, boolean>>({});
+  const [videoErrors, setVideoErrors] = useState<Record<string, 'missing' | 'playback'>>({});
+  const [videoRetryKeys, setVideoRetryKeys] = useState<Record<string, number>>({});
   const viewedPostIdsRef = useRef<Set<string>>(new Set());
 
   const myUpper = myCode.trim().toUpperCase();
@@ -1767,16 +1769,74 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       </div>
                     ) : post.mediaKind === 'video' &&
                       (isLocalChannelMediaUrl(post.mediaUrl) || safeLink) ? (
-                      <div className="bg-black">
-                        <video
-                          controls
-                          playsInline
-                          preload="metadata"
-                          onPlay={() => markPostViewed(post.id)}
-                          src={post.mediaUrl}
-                          className="max-h-[70dvh] w-full object-contain bg-black"
-                        />
-                      </div>
+                      videoErrors[post.id] ? (
+                        <div className="mx-4 mb-2 flex flex-col items-center justify-center gap-2 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/35 px-4 py-6 text-center">
+                          <AlertCircle className="h-6 w-6 text-amber-600 dark:text-amber-400" />
+                          <p className="text-xs font-medium text-slate-800 dark:text-slate-100">
+                            {videoErrors[post.id] === 'missing'
+                              ? 'Fichier vidéo introuvable sur le serveur'
+                              : 'Impossible de lire cette vidéo sur cet appareil'}
+                          </p>
+                          <p className="max-w-sm text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                            {videoErrors[post.id] === 'missing'
+                              ? 'Sur l’hébergement gratuit Render, les fichiers envoyés directement sont effacés à chaque redémarrage ou mise à jour. Pour qu’une vidéo reste lisible en permanence, publiez-la plutôt via un lien YouTube (même en « non répertorié »).'
+                              : 'Vérifiez votre connexion internet ou essayez de télécharger la vidéo pour la lire localement.'}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVideoErrors((prev) => {
+                                const next = { ...prev };
+                                delete next[post.id];
+                                return next;
+                              });
+                              setVideoRetryKeys((prev) => ({
+                                ...prev,
+                                [post.id]: (prev[post.id] ?? 0) + 1,
+                              }));
+                            }}
+                            className="mt-1 inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 px-3 text-xs font-medium text-amber-800 dark:text-amber-200 hover:bg-amber-100/70 dark:hover:bg-amber-900/40"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            <span>Réessayer</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="bg-black">
+                          <video
+                            key={`${post.id}-${videoRetryKeys[post.id] ?? 0}`}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            onPlay={() => markPostViewed(post.id)}
+                            onError={() => {
+                              const url = post.mediaUrl;
+                              if (isLocalChannelMediaUrl(url) && url) {
+                                void fetch(url, { method: 'HEAD' })
+                                  .then((res) => {
+                                    setVideoErrors((prev) => ({
+                                      ...prev,
+                                      [post.id]: res.status === 404 ? 'missing' : 'playback',
+                                    }));
+                                  })
+                                  .catch(() => {
+                                    setVideoErrors((prev) => ({
+                                      ...prev,
+                                      [post.id]: 'playback',
+                                    }));
+                                  });
+                              } else {
+                                setVideoErrors((prev) => ({
+                                  ...prev,
+                                  [post.id]: 'playback',
+                                }));
+                              }
+                            }}
+                            src={post.mediaUrl}
+                            className="max-h-[70dvh] w-full object-contain bg-black"
+                          />
+                        </div>
+                      )
                     ) : post.mediaKind === 'tiktok' &&
                       post.externalId &&
                       /^\d+$/.test(post.externalId) ? (

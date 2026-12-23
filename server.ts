@@ -297,6 +297,8 @@ interface ServerChannel {
   description: string;
   ownerCode: string;
   ownerName: string;
+  isCertified?: boolean;
+  certifiedAt?: number;
   subscribers: string[];
   createdAt: number;
   lastPostAt: number;
@@ -8261,6 +8263,8 @@ async function startServer() {
       ownerCode: ch.ownerCode,
       ownerName: ownerAcc?.name || ch.ownerName,
       ownerPremium: cert.isPremium,
+      isCertified: Boolean(ch.isCertified),
+      certifiedAt: ch.certifiedAt,
       subscribers: ch.subscribers,
       subscriberCount: ch.subscribers.length,
       postCount,
@@ -8276,6 +8280,7 @@ async function startServer() {
       ...p,
       channelName: ch?.name ?? 'Canal Ondes',
       channelHandle: ch?.handle ?? '',
+      channelCertified: Boolean(ch?.isCertified),
       authorPremium: cert.isPremium,
     };
   };
@@ -8352,12 +8357,12 @@ async function startServer() {
       res.status(authCheck.status).json({ error: authCheck.error });
       return;
     }
-    const channel = channelsStore.get(channelId);
-    if (!channel) {
-      res.status(404).json({ error: 'Canal introuvable.' });
+    if (!/^ch-[a-zA-Z0-9_-]{3,60}$/.test(channelId)) {
+      res.status(400).json({ error: 'Identifiant de canal invalide.' });
       return;
     }
-    if (channel.ownerCode.toUpperCase() !== ownerCode) {
+    const channel = channelsStore.get(channelId);
+    if (channel && channel.ownerCode.toUpperCase() !== ownerCode) {
       res.status(403).json({ error: 'Seul le créateur du canal peut publier ici.' });
       return;
     }
@@ -8666,6 +8671,29 @@ async function startServer() {
     channel.subscribers = Array.from(set).slice(-5000);
     schedulePersist();
     res.json({ ok: true, subscribed, channel: enrichChannel(channel) });
+  });
+
+  app.post('/api/channels/:id/certify', async (req, res) => {
+    const ownerAuth = await authorizeOwnerRequest(req);
+    if (!ownerAuth.ok) {
+      res.status(ownerAuth.status).json({
+        error: 'Seul le propriétaire d’Ondes peut certifier une chaîne.',
+      });
+      return;
+    }
+    const channelId = String(req.params.id || '').trim();
+    const channel = channelsStore.get(channelId);
+    if (!channel) {
+      res.status(404).json({ error: 'Canal introuvable.' });
+      return;
+    }
+    const body = req.body as { certified?: boolean } | undefined;
+    const nextCertified =
+      typeof body?.certified === 'boolean' ? body.certified : !channel.isCertified;
+    channel.isCertified = nextCertified;
+    channel.certifiedAt = nextCertified ? Date.now() : undefined;
+    schedulePersist();
+    res.json({ ok: true, certified: nextCertified, channel: enrichChannel(channel) });
   });
 
   app.post('/api/channels/:id/posts', async (req, res) => {

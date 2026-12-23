@@ -15,6 +15,7 @@ import {
   Radio,
   Search,
   Send,
+  ShieldCheck,
   Trash2,
   Upload,
   Users,
@@ -28,6 +29,17 @@ import type {
   ChannelPost,
   Contact,
 } from '../types/messaging';
+import {
+  createChannelInCloud,
+  createChannelPostInCloud,
+  deleteChannelInCloud,
+  deleteChannelPostInCloud,
+  fetchChannelsAndPostsFromCloud,
+  incrementChannelPostViewInCloud,
+  setChannelCertifiedInCloud,
+  toggleChannelPostReactionInCloud,
+  toggleChannelSubscriptionInCloud,
+} from '../utils/firebaseChannels';
 import { renderTextWithLinks } from '../utils/linkHelpers';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -39,6 +51,7 @@ interface ChannelsViewProps {
   isOnline: boolean;
   ecoMode?: boolean;
   buildApiHeaders: (includeJson?: boolean, syncKeyOverride?: string) => Record<string, string>;
+  getOwnerIdToken?: () => Promise<string>;
   syncKey?: string;
   onSendPostToContact: (text: string, contactId: string) => void;
   onNotice?: (message: string) => void;
@@ -109,6 +122,35 @@ function isLocalChannelMediaUrl(url?: string): boolean {
   return Boolean(url && /^\/api\/channels\/media\/vid-[a-z0-9-]+\.(mp4|webm|mov|m4v|ogv)$/.test(url));
 }
 
+function extractYouTubeIdClient(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const host = parsed.hostname.toLowerCase();
+    let candidate = '';
+    if (host === 'youtu.be') {
+      candidate = parsed.pathname.split('/').filter(Boolean)[0] ?? '';
+    } else if (
+      host === 'youtube.com' ||
+      host === 'www.youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'www.youtube-nocookie.com'
+    ) {
+      if (parsed.pathname === '/watch') {
+        candidate = parsed.searchParams.get('v') ?? '';
+      } else {
+        const parts = parsed.pathname.split('/').filter(Boolean);
+        if (parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') {
+          candidate = parts[1] ?? '';
+        }
+      }
+    }
+    return /^[a-zA-Z0-9_-]{11}$/.test(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
 function readCache(): { channels: ChannelItem[]; posts: ChannelPost[] } {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
@@ -148,6 +190,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   isOnline,
   ecoMode = false,
   buildApiHeaders,
+  getOwnerIdToken,
   syncKey,
   onSendPostToContact,
   onNotice,
@@ -183,6 +226,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   // UI state
   const [errorBanner, setErrorBanner] = useState('');
   const [sharePostId, setSharePostId] = useState<string | null>(null);
+  const [certifyingChannelId, setCertifyingChannelId] = useState<string | null>(null);
   const [loadedMediaIds, setLoadedMediaIds] = useState<Record<string, boolean>>({});
   const viewedPostIdsRef = useRef<Set<string>>(new Set());
 
@@ -203,23 +247,18 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     setLoading(true);
     setErrorBanner('');
     try {
-      const res = await fetch('/api/channels');
-      if (!res.ok) throw new Error('Chargement impossible');
-      const data = (await res.json()) as {
-        channels?: ChannelItem[];
-        posts?: ChannelPost[];
-      };
-      const nextChannels = Array.isArray(data.channels) ? data.channels : [];
-      const nextPosts = Array.isArray(data.posts) ? data.posts : [];
-      setChannels(nextChannels);
-      setPosts(nextPosts);
-      writeCache(nextChannels, nextPosts);
+      const cloudData = await fetchChannelsAndPostsFromCloud(myCode);
+      if (cloudData) {
+        setChannels(cloudData.channels);
+        setPosts(cloudData.posts);
+        writeCache(cloudData.channels, cloudData.posts);
+      }
     } catch {
       setErrorBanner('Impossible de rafraîchir les canaux pour le moment.');
     } finally {
       setLoading(false);
     }
-  }, [isOnline]);
+  }, [isOnline, myCode]);
 
   useEffect(() => {
     void fetchChannels();
@@ -286,18 +325,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     (postId: string) => {
       if (!isOnline || viewedPostIdsRef.current.has(postId)) return;
       viewedPostIdsRef.current.add(postId);
-      fetch(`/api/channels/posts/${encodeURIComponent(postId)}/view`, {
-        method: 'POST',
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { views?: number } | null) => {
-          if (data && typeof data.views === 'number') {
-            setPosts((prev) =>
-              prev.map((p) => (p.id === postId ? { ...p, views: data.views! } : p))
-            );
-          }
-        })
-        .catch(() => {});
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, views: p.views + 1 } : p))
+      );
+      void incrementChannelPostViewInCloud(postId);
     },
     [isOnline]
   );
@@ -316,27 +347,13 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     setCreateError('');
     setCreating(true);
     try {
-      const res = await fetch('/api/channels', {
-        method: 'POST',
-        headers: buildApiHeaders(true, syncKey),
-        body: JSON.stringify({
-          ownerCode: myCode,
-          ownerName: myName,
-          name: newName.trim(),
-          handle: newHandle.trim(),
-          description: newDesc.trim(),
-        }),
+      const created = await createChannelInCloud({
+        ownerCode: myCode,
+        ownerName: myName,
+        name: newName.trim(),
+        handle: newHandle.trim(),
+        description: newDesc.trim(),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        channel?: ChannelItem;
-        error?: string;
-      };
-      if (!res.ok || !data.channel) {
-        setCreateError(data.error ?? 'Impossible de créer ce canal.');
-        return;
-      }
-      const created = data.channel;
       setChannels((prev) => {
         const next = [created, ...prev.filter((c) => c.id !== created.id)];
         writeCache(next, posts);
@@ -349,9 +366,13 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       setSelectedChannelId(created.id);
       setMobileShowPane(true);
       setShowComposer(true);
-      onNotice?.(`Canal « ${created.name} » créé !`);
-    } catch {
-      setCreateError('Erreur réseau lors de la création du canal.');
+      onNotice?.(`Canal « ${created.name} » créé et sauvegardé !`);
+    } catch (err) {
+      setCreateError(
+        err instanceof Error && err.message.length < 180
+          ? err.message
+          : 'Impossible de créer ce canal pour le moment.'
+      );
     } finally {
       setCreating(false);
     }
@@ -359,32 +380,31 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
 
   const handleToggleSubscribe = async (channel: ChannelItem) => {
     if (!myCode || !isOnline) return;
+    const currentlySub = channel.subscribers.some(
+      (s) => s.toUpperCase() === myUpper
+    );
     try {
-      const res = await fetch(
-        `/api/channels/${encodeURIComponent(channel.id)}/subscribe`,
-        {
-          method: 'POST',
-          headers: buildApiHeaders(true, syncKey),
-          body: JSON.stringify({ userCode: myCode }),
-        }
-      );
-      const data = (await res.json()) as {
-        ok?: boolean;
-        subscribed?: boolean;
-        channel?: ChannelItem;
-      };
-      if (res.ok && data.channel) {
-        setChannels((prev) => {
-          const next = prev.map((c) => (c.id === channel.id ? data.channel! : c));
-          writeCache(next, posts);
-          return next;
+      const res = await toggleChannelSubscriptionInCloud(channel.id, currentlySub);
+      setChannels((prev) => {
+        const next = prev.map((c) => {
+          if (c.id !== channel.id) return c;
+          const nextSubs = res.subscribed
+            ? Array.from(new Set([...c.subscribers, myCode]))
+            : c.subscribers.filter((s) => s.toUpperCase() !== myUpper);
+          return {
+            ...c,
+            subscribers: nextSubs,
+            subscriberCount: Math.max(0, c.subscriberCount + res.subscriberCountDelta),
+          };
         });
-        onNotice?.(
-          data.subscribed
-            ? `Abonné à « ${channel.name} »`
-            : `Désabonné de « ${channel.name} »`
-        );
-      }
+        writeCache(next, posts);
+        return next;
+      });
+      onNotice?.(
+        res.subscribed
+          ? `Abonné à « ${channel.name} »`
+          : `Désabonné de « ${channel.name} »`
+      );
     } catch {
       onNotice?.('Impossible de mettre à jour l’abonnement.');
     }
@@ -393,18 +413,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   const handleDeleteChannel = async (channel: ChannelItem) => {
     if (!myCode || !isOnline) return;
     try {
-      const res = await fetch(
-        `/api/channels/${encodeURIComponent(channel.id)}?userCode=${encodeURIComponent(myCode)}`,
-        {
-          method: 'DELETE',
-          headers: buildApiHeaders(false, syncKey),
-        }
-      );
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        onNotice?.(data.error ?? 'Suppression impossible.');
-        return;
-      }
+      await deleteChannelInCloud(channel.id);
       const nextChannels = channels.filter((c) => c.id !== channel.id);
       const nextPosts = posts.filter((p) => p.channelId !== channel.id);
       setChannels(nextChannels);
@@ -414,7 +423,40 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       setMobileShowPane(false);
       onNotice?.(`Canal « ${channel.name} » supprimé.`);
     } catch {
-      onNotice?.('Erreur réseau lors de la suppression.');
+      onNotice?.('Suppression impossible (réservée au créateur ou propriétaire).');
+    }
+  };
+
+  const handleToggleCertifyChannel = async (channel: ChannelItem) => {
+    if (!isOwnerAccount || !isOnline || certifyingChannelId) return;
+    setCertifyingChannelId(channel.id);
+    const nextCertified = !channel.isCertified;
+    try {
+      await setChannelCertifiedInCloud(channel.id, nextCertified);
+      const nextChannels = channels.map((c) =>
+        c.id === channel.id
+          ? {
+              ...c,
+              isCertified: nextCertified,
+              certifiedAt: nextCertified ? Date.now() : undefined,
+            }
+          : c
+      );
+      const nextPosts = posts.map((p) =>
+        p.channelId === channel.id ? { ...p, channelCertified: nextCertified } : p
+      );
+      setChannels(nextChannels);
+      setPosts(nextPosts);
+      writeCache(nextChannels, nextPosts);
+      onNotice?.(
+        nextCertified
+          ? `Chaîne « ${channel.name} » certifiée.`
+          : `Certification retirée pour « ${channel.name} ».`
+      );
+    } catch {
+      onNotice?.('Seul le propriétaire d’Ondes vérifié peut certifier une chaîne.');
+    } finally {
+      setCertifyingChannelId(null);
     }
   };
 
@@ -499,6 +541,8 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       let mediaUrl: string | undefined;
       let mediaMime: string | undefined;
       let mediaSize: number | undefined;
+      let externalId: string | undefined;
+      let thumbnailUrl: string | undefined;
 
       if (composerMode === 'video' && selectedVideoFile) {
         const uploaded = await uploadVideoFileWithProgress(
@@ -511,44 +555,70 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
         mediaSize = uploaded.mediaSize;
       } else if (composerMode === 'link' || (composerMode === 'video' && linkInput.trim())) {
         const trimmedLink = linkInput.trim();
-        mediaKind = /tiktok\.com/i.test(trimmedLink)
-          ? 'tiktok'
-          : /youtu(\.be|be\.com)/i.test(trimmedLink)
-            ? 'youtube'
-            : 'link';
-        mediaUrl = trimmedLink;
-      }
-
-      const res = await fetch(
-        `/api/channels/${encodeURIComponent(selectedChannel.id)}/posts`,
-        {
-          method: 'POST',
-          headers: buildApiHeaders(true, syncKey),
-          body: JSON.stringify({
-            authorCode: myCode,
-            caption: captionInput.trim(),
-            mediaKind,
-            mediaUrl,
-            mediaMime,
-            mediaSize,
-          }),
+        const ytId = extractYouTubeIdClient(trimmedLink);
+        if (ytId) {
+          mediaKind = 'youtube';
+          externalId = ytId;
+          mediaUrl = `https://www.youtube.com/watch?v=${ytId}`;
+          thumbnailUrl = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+        } else if (/tiktok\.com/i.test(trimmedLink)) {
+          const resolveRes = await fetch('/api/shorts/resolve', {
+            method: 'POST',
+            headers: buildApiHeaders(true, syncKey),
+            body: JSON.stringify({
+              url: trimmedLink,
+              addedByCode: myCode,
+              saveToFeed: false,
+            }),
+          });
+          const resolveData = (await resolveRes.json().catch(() => ({}))) as {
+            short?: { videoId?: string; tiktokUrl?: string; thumbnailUrl?: string };
+            error?: string;
+          };
+          if (!resolveRes.ok || !resolveData.short?.videoId) {
+            setComposerError(
+              resolveData.error ?? 'Lien TikTok invalide ou inaccessible.'
+            );
+            return;
+          }
+          mediaKind = 'tiktok';
+          externalId = resolveData.short.videoId;
+          mediaUrl = resolveData.short.tiktokUrl || trimmedLink;
+          thumbnailUrl = resolveData.short.thumbnailUrl;
+        } else {
+          const validated = safeHttpsUrl(trimmedLink);
+          if (!validated) {
+            setComposerError('Lien HTTPS invalide.');
+            return;
+          }
+          mediaKind = 'link';
+          mediaUrl = validated;
         }
-      );
-      const data = (await res.json()) as {
-        ok?: boolean;
-        post?: ChannelPost;
-        channel?: ChannelItem;
-        error?: string;
-      };
-      if (!res.ok || !data.post) {
-        setComposerError(data.error ?? 'Impossible de publier ce message.');
-        return;
       }
 
-      const nextPosts = [data.post, ...posts];
-      const nextChannels = data.channel
-        ? channels.map((c) => (c.id === data.channel!.id ? data.channel! : c))
-        : channels;
+      const createdPost = await createChannelPostInCloud({
+        channel: selectedChannel,
+        authorCode: myCode,
+        authorName: myName,
+        caption: captionInput.trim(),
+        mediaKind,
+        mediaUrl,
+        mediaMime,
+        mediaSize,
+        externalId,
+        thumbnailUrl,
+      });
+
+      const nextPosts = [createdPost, ...posts];
+      const nextChannels = channels.map((c) =>
+        c.id === selectedChannel.id
+          ? {
+              ...c,
+              postCount: c.postCount + 1,
+              lastPostAt: createdPost.createdAt,
+            }
+          : c
+      );
       setPosts(nextPosts);
       setChannels(nextChannels);
       writeCache(nextChannels, nextPosts);
@@ -570,75 +640,45 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
 
   const handleReactPost = async (post: ChannelPost, emoji: string) => {
     if (!myCode || !isOnline) return;
-    // Optimistic update
-    setPosts((prev) =>
-      prev.map((p) => {
-        if (p.id !== post.id) return p;
-        const nextReactions: Record<string, string[]> = { ...(p.reactions ?? {}) };
-        const set = new Set((nextReactions[emoji] ?? []).map((c) => c.toUpperCase()));
-        if (set.has(myUpper)) set.delete(myUpper);
-        else set.add(myUpper);
-        if (set.size === 0) delete nextReactions[emoji];
-        else nextReactions[emoji] = Array.from(set);
-        return { ...p, reactions: nextReactions };
-      })
-    );
-
     try {
-      const res = await fetch(
-        `/api/channels/posts/${encodeURIComponent(post.id)}/react`,
-        {
-          method: 'POST',
-          headers: buildApiHeaders(true, syncKey),
-          body: JSON.stringify({ userCode: myCode, emoji }),
-        }
+      const updated = await toggleChannelPostReactionInCloud(
+        post.id,
+        emoji,
+        myCode,
+        post.reactionCounts
       );
-      if (res.ok) {
-        const data = (await res.json()) as {
-          ok?: boolean;
-          reactions?: Record<string, string[]>;
-        };
-        if (data.ok && data.reactions) {
-          setPosts((prev) =>
-            prev.map((p) =>
-              p.id === post.id ? { ...p, reactions: data.reactions! } : p
-            )
-          );
-        }
-      }
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === post.id
+            ? {
+                ...p,
+                reactions: updated.reactions,
+                reactionCounts: updated.reactionCounts,
+              }
+            : p
+        )
+      );
     } catch {
-      // keep optimistic
+      // ignore transient error
     }
   };
 
   const handleDeletePost = async (post: ChannelPost) => {
     if (!myCode || !isOnline) return;
     try {
-      const res = await fetch(
-        `/api/channels/posts/${encodeURIComponent(post.id)}?userCode=${encodeURIComponent(myCode)}`,
-        {
-          method: 'DELETE',
-          headers: buildApiHeaders(false, syncKey),
-        }
-      );
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        onNotice?.(data.error ?? 'Suppression impossible.');
-        return;
-      }
+      await deleteChannelPostInCloud(post.id, post.channelId);
       const nextPosts = posts.filter((p) => p.id !== post.id);
-      setPosts(nextPosts);
-      setChannels((prev) =>
-        prev.map((c) =>
-          c.id === post.channelId
-            ? { ...c, postCount: Math.max(0, c.postCount - 1) }
-            : c
-        )
+      const nextChannels = channels.map((c) =>
+        c.id === post.channelId
+          ? { ...c, postCount: Math.max(0, c.postCount - 1) }
+          : c
       );
-      writeCache(channels, nextPosts);
+      setPosts(nextPosts);
+      setChannels(nextChannels);
+      writeCache(nextChannels, nextPosts);
       onNotice?.('Publication supprimée.');
     } catch {
-      onNotice?.('Erreur réseau lors de la suppression.');
+      onNotice?.('Suppression impossible.');
     }
   };
 
@@ -823,7 +863,12 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {ch.name}
                       </span>
-                      {ch.ownerPremium && <VerifiedBadge size="xs" />}
+                      {ch.isCertified && (
+                        <VerifiedBadge
+                          size="xs"
+                          label="Chaîne certifiée par le propriétaire d’Ondes"
+                        />
+                      )}
                     </div>
                     <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                       @{ch.handle} · {ch.subscriberCount} abonné
@@ -875,7 +920,12 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       <h3 className="truncate font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
                         {selectedChannel.name}
                       </h3>
-                      {selectedChannel.ownerPremium && <VerifiedBadge size="xs" />}
+                      {selectedChannel.isCertified && (
+                        <VerifiedBadge
+                          size="xs"
+                          label="Chaîne certifiée par le propriétaire d’Ondes"
+                        />
+                      )}
                     </div>
                     <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                       @{selectedChannel.handle} · {selectedChannel.subscriberCount}{' '}
@@ -939,6 +989,29 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                           <span>S’abonner</span>
                         </>
                       )}
+                    </button>
+                  )}
+
+                  {isOwnerAccount && (
+                    <button
+                      type="button"
+                      disabled={!isOnline || certifyingChannelId === selectedChannel.id}
+                      onClick={() => void handleToggleCertifyChannel(selectedChannel)}
+                      title={
+                        selectedChannel.isCertified
+                          ? 'Retirer la certification de cette chaîne'
+                          : 'Certifier cette chaîne (propriétaire uniquement)'
+                      }
+                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-50 ${
+                        selectedChannel.isCertified
+                          ? 'border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-300'
+                      }`}
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">
+                        {selectedChannel.isCertified ? 'Certifiée' : 'Certifier'}
+                      </span>
                     </button>
                   )}
 
@@ -1236,7 +1309,12 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                             <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-teal-700 dark:group-hover:text-teal-400">
                               {post.channelName}
                             </span>
-                            {post.authorPremium && <VerifiedBadge size="xs" />}
+                            {post.channelCertified && (
+                              <VerifiedBadge
+                                size="xs"
+                                label="Chaîne certifiée par le propriétaire d’Ondes"
+                              />
+                            )}
                           </div>
                           <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                             @{post.channelHandle} · {formatRelativeTime(post.createdAt)}

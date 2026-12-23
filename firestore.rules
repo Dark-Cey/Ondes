@@ -217,6 +217,148 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidChannel(data, channelId) {
+      return data.keys().hasAll([
+          'id',
+          'handle',
+          'name',
+          'description',
+          'ownerUid',
+          'ownerCode',
+          'ownerName',
+          'isCertified',
+          'isPublic',
+          'subscriberCount',
+          'postCount',
+          'createdAtMs',
+          'lastPostAtMs',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'handle',
+          'name',
+          'description',
+          'ownerUid',
+          'ownerCode',
+          'ownerName',
+          'isCertified',
+          'certifiedAtMs',
+          'isPublic',
+          'subscriberCount',
+          'postCount',
+          'createdAtMs',
+          'lastPostAtMs',
+          'updatedAt'
+        ]) &&
+        data.id is string && data.id == channelId &&
+        data.id.size() >= 4 && data.id.size() <= 64 &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.handle is string && data.handle.size() >= 3 && data.handle.size() <= 28 &&
+        data.handle.matches('^[a-z0-9_\\-]+$') &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+        data.description is string && data.description.size() <= 280 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.ownerUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerCode is string && data.ownerCode.size() >= 4 && data.ownerCode.size() <= 24 &&
+        data.ownerCode.matches('^OND-[A-Z0-9\\-]+$') &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 64 &&
+        data.isCertified is bool &&
+        (!('certifiedAtMs' in data) || (data.certifiedAtMs is int && data.certifiedAtMs >= 0)) &&
+        data.isPublic is bool &&
+        data.subscriberCount is int && data.subscriberCount >= 0 && data.subscriberCount <= 1000000 &&
+        data.postCount is int && data.postCount >= 0 && data.postCount <= 100000 &&
+        data.createdAtMs is int && data.createdAtMs >= 0 &&
+        data.lastPostAtMs is int && data.lastPostAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChannelSubscriber(data, channelId, userId) {
+      return data.keys().hasAll(['uid', 'channelId', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'channelId', 'updatedAt']) &&
+        data.uid is string && data.uid == request.auth.uid && data.uid == userId &&
+        data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.channelId is string && data.channelId == channelId &&
+        data.channelId.size() >= 4 && data.channelId.size() <= 64 &&
+        data.channelId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReactionCounts(counts) {
+      return counts is map &&
+        counts.keys().hasOnly(['heart', 'fire', 'clap', 'laugh', 'wow']) &&
+        (!('heart' in counts) || (counts.heart is int && counts.heart >= 0 && counts.heart <= 1000000)) &&
+        (!('fire' in counts) || (counts.fire is int && counts.fire >= 0 && counts.fire <= 1000000)) &&
+        (!('clap' in counts) || (counts.clap is int && counts.clap >= 0 && counts.clap <= 1000000)) &&
+        (!('laugh' in counts) || (counts.laugh is int && counts.laugh >= 0 && counts.laugh <= 1000000)) &&
+        (!('wow' in counts) || (counts.wow is int && counts.wow >= 0 && counts.wow <= 1000000));
+    }
+
+    function isValidChannelPost(data, postId) {
+      return data.keys().hasAll([
+          'id',
+          'channelId',
+          'channelName',
+          'channelHandle',
+          'authorUid',
+          'authorCode',
+          'authorName',
+          'caption',
+          'mediaKind',
+          'isPublic',
+          'views',
+          'reactionCounts',
+          'createdAtMs',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'channelId',
+          'channelName',
+          'channelHandle',
+          'authorUid',
+          'authorCode',
+          'authorName',
+          'caption',
+          'mediaKind',
+          'mediaUrl',
+          'mediaMime',
+          'mediaSize',
+          'externalId',
+          'thumbnailUrl',
+          'isPublic',
+          'views',
+          'reactionCounts',
+          'createdAtMs',
+          'updatedAt'
+        ]) &&
+        data.id is string && data.id == postId &&
+        data.id.size() >= 4 && data.id.size() <= 64 &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.channelId is string && data.channelId.size() >= 4 && data.channelId.size() <= 64 &&
+        data.channelId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.channelName is string && data.channelName.size() >= 2 && data.channelName.size() <= 60 &&
+        data.channelHandle is string && data.channelHandle.size() >= 3 && data.channelHandle.size() <= 28 &&
+        data.channelHandle.matches('^[a-z0-9_\\-]+$') &&
+        data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+        data.authorUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.authorCode is string && data.authorCode.size() >= 4 && data.authorCode.size() <= 24 &&
+        data.authorCode.matches('^OND-[A-Z0-9\\-]+$') &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 64 &&
+        data.caption is string && data.caption.size() <= 1200 &&
+        data.mediaKind in ['video', 'tiktok', 'youtube', 'link', 'none'] &&
+        (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 1000)) &&
+        (!('mediaMime' in data) || (data.mediaMime is string && data.mediaMime.size() <= 64)) &&
+        (!('mediaSize' in data) || (data.mediaSize is int && data.mediaSize >= 0 && data.mediaSize <= 26214400)) &&
+        (!('externalId' in data) || (data.externalId is string && data.externalId.size() <= 64)) &&
+        (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 500)) &&
+        data.isPublic is bool &&
+        data.views is int && data.views >= 0 && data.views <= 100000000 &&
+        isValidReactionCounts(data.reactionCounts) &&
+        data.createdAtMs is int && data.createdAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if isOwnerAdmin();
@@ -534,6 +676,165 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
         isValidId(ondesCode) &&
         (existing().uid == request.auth.uid || isOwnerAdmin());
+    }
+
+    match /channels/{channelId} {
+      allow get: if isSignedIn() && isValidId(channelId) && (
+        resource == null ||
+        existing().isPublic == true ||
+        existing().ownerUid == request.auth.uid ||
+        isOwnerAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.isPublic == true ||
+        isOwnerAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(channelId) &&
+        isValidChannel(incoming(), channelId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().isPublic == true &&
+        incoming().subscriberCount == 1 &&
+        incoming().postCount == 0 &&
+        (incoming().isCertified == false || isOwnerAdmin()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(channelId) &&
+        isValidChannel(incoming(), channelId) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().ownerCode == existing().ownerCode &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isOwnerAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isCertified',
+              'certifiedAtMs',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().isCertified == existing().isCertified &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'description',
+              'ownerName',
+              'postCount',
+              'lastPostAtMs',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'subscriberCount',
+              'updatedAt'
+            ]) &&
+            (
+              (
+                incoming().subscriberCount == existing().subscriberCount + 1 &&
+                !exists(/databases/$(database)/documents/channels/$(channelId)/subscribers/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/channels/$(channelId)/subscribers/$(request.auth.uid))
+              ) ||
+              (
+                incoming().subscriberCount == existing().subscriberCount - 1 &&
+                exists(/databases/$(database)/documents/channels/$(channelId)/subscribers/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/channels/$(channelId)/subscribers/$(request.auth.uid))
+              )
+            )
+          )
+        );
+
+      allow delete: if isSignedIn() &&
+        isValidId(channelId) &&
+        (existing().ownerUid == request.auth.uid || isOwnerAdmin());
+
+      match /subscribers/{userId} {
+        allow get: if isSignedIn() &&
+          isValidId(channelId) &&
+          isValidId(userId) &&
+          (isOwner(userId) || isOwnerAdmin());
+        allow list: if isSignedIn() &&
+          (resource.data.uid == request.auth.uid || isOwnerAdmin());
+
+        allow create: if isOwner(userId) &&
+          isValidId(channelId) &&
+          isValidId(userId) &&
+          (
+            exists(/databases/$(database)/documents/channels/$(channelId)) ||
+            existsAfter(/databases/$(database)/documents/channels/$(channelId))
+          ) &&
+          isValidChannelSubscriber(incoming(), channelId, userId) &&
+          incoming().updatedAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) &&
+          isValidId(channelId) &&
+          isValidId(userId);
+      }
+    }
+
+    match /channel_posts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId) && (
+        resource == null ||
+        existing().isPublic == true ||
+        existing().authorUid == request.auth.uid ||
+        isOwnerAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.isPublic == true ||
+        isOwnerAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(postId) &&
+        isValidChannelPost(incoming(), postId) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().isPublic == true &&
+        incoming().views == 1 &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/channels/$(incoming().channelId)) &&
+        get(/databases/$(database)/documents/channels/$(incoming().channelId)).data.ownerUid == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(postId) &&
+        isValidChannelPost(incoming(), postId) &&
+        incoming().id == existing().id &&
+        incoming().channelId == existing().channelId &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (existing().authorUid == request.auth.uid || isOwnerAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'caption',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'views',
+              'updatedAt'
+            ]) &&
+            incoming().views == existing().views + 1
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'reactionCounts',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn() &&
+        isValidId(postId) &&
+        (existing().authorUid == request.auth.uid || isOwnerAdmin());
     }
   }
 }

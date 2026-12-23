@@ -403,6 +403,259 @@
         "rencontreVisible",
         "updatedAt"
       ]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "Canal public Ondes façon Telegram persisté en permanence dans Firestore (sans PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identifiant unique du canal.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "handle": {
+          "type": "string",
+          "description": "Identifiant public @handle unique du canal.",
+          "minLength": 3,
+          "maxLength": 28,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nom affiché du canal.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "description": "Description courte du canal.",
+          "maxLength": 280
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "UID Firebase du créateur du canal.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerCode": {
+          "type": "string",
+          "description": "Code Ondes du créateur.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^OND-[A-Z0-9\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Nom public du créateur.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "isCertified": {
+          "type": "boolean",
+          "description": "Certification officielle accordée uniquement par le propriétaire d'Ondes."
+        },
+        "certifiedAtMs": {
+          "type": "integer",
+          "description": "Horodatage de certification en millisecondes."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Canal visible dans la recherche publique."
+        },
+        "subscriberCount": {
+          "type": "integer",
+          "description": "Nombre d'abonnés au canal."
+        },
+        "postCount": {
+          "type": "integer",
+          "description": "Nombre de publications du canal."
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "description": "Horodatage de création en millisecondes."
+        },
+        "lastPostAtMs": {
+          "type": "integer",
+          "description": "Horodatage de la dernière publication en millisecondes."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de mise à jour."
+        }
+      },
+      "required": [
+        "id",
+        "handle",
+        "name",
+        "description",
+        "ownerUid",
+        "ownerCode",
+        "ownerName",
+        "isCertified",
+        "isPublic",
+        "subscriberCount",
+        "postCount",
+        "createdAtMs",
+        "lastPostAtMs",
+        "updatedAt"
+      ]
+    },
+    "ChannelSubscriber": {
+      "title": "ChannelSubscriber",
+      "description": "Abonnement d'un utilisateur Firebase à un canal Ondes.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID Firebase de l'abonné.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "description": "Identifiant du canal suivi.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur d'abonnement."
+        }
+      },
+      "required": ["uid", "channelId", "updatedAt"]
+    },
+    "ChannelPost": {
+      "title": "ChannelPost",
+      "description": "Publication (vidéo, lien YouTube/TikTok/HTTPS ou texte) dans un canal Ondes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identifiant unique de la publication.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "description": "Identifiant du canal parent.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelName": {
+          "type": "string",
+          "description": "Nom du canal au moment de la publication.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "channelHandle": {
+          "type": "string",
+          "description": "Identifiant @handle du canal.",
+          "minLength": 3,
+          "maxLength": 28,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "description": "UID Firebase du créateur du canal.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorCode": {
+          "type": "string",
+          "description": "Code Ondes de l'auteur.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^OND-[A-Z0-9\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Nom public de l'auteur.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "caption": {
+          "type": "string",
+          "description": "Texte ou légende de la publication.",
+          "maxLength": 1200
+        },
+        "mediaKind": {
+          "type": "string",
+          "description": "Type de média attaché.",
+          "enum": ["video", "tiktok", "youtube", "link", "none"]
+        },
+        "mediaUrl": {
+          "type": "string",
+          "description": "URL relative serveur ou HTTPS du média.",
+          "maxLength": 1000
+        },
+        "mediaMime": {
+          "type": "string",
+          "description": "Type MIME du média vidéo.",
+          "maxLength": 64
+        },
+        "mediaSize": {
+          "type": "integer",
+          "description": "Taille du fichier vidéo en octets."
+        },
+        "externalId": {
+          "type": "string",
+          "description": "Identifiant externe (YouTube 11 chars ou TikTok numérique).",
+          "maxLength": 64
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "description": "Miniature HTTPS sécurisée.",
+          "maxLength": 500
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Publication visible publiquement."
+        },
+        "views": {
+          "type": "integer",
+          "description": "Compteur de vues de la publication."
+        },
+        "reactionCounts": {
+          "type": "object",
+          "description": "Compteurs de réactions (heart, fire, clap, laugh, wow)."
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "description": "Horodatage de publication en millisecondes."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de mise à jour."
+        }
+      },
+      "required": [
+        "id",
+        "channelId",
+        "channelName",
+        "channelHandle",
+        "authorUid",
+        "authorCode",
+        "authorName",
+        "caption",
+        "mediaKind",
+        "isPublic",
+        "views",
+        "reactionCounts",
+        "createdAtMs",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -441,6 +694,18 @@
     "/rencontre_profiles/{ondesCode}": {
       "schema": { "$ref": "#/entities/RencontreProfile" },
       "description": "Annuaire public non sensible des profils Ondes visibles dans Rencontre."
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Canaux publics Ondes façon Telegram persistés dans Firestore."
+    },
+    "/channels/{channelId}/subscribers/{userId}": {
+      "schema": { "$ref": "#/entities/ChannelSubscriber" },
+      "description": "Abonnements individuels aux canaux Ondes."
+    },
+    "/channel_posts/{postId}": {
+      "schema": { "$ref": "#/entities/ChannelPost" },
+      "description": "Publications et vidéos des canaux Ondes."
     }
   }
 }

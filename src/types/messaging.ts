@@ -304,7 +304,10 @@ export interface ChannelItem {
   description: string;
   ownerCode: string;
   ownerName: string;
+  ownerUid?: string;
   ownerPremium?: boolean;
+  isCertified?: boolean;
+  certifiedAt?: number;
   subscribers: string[];
   subscriberCount: number;
   postCount: number;
@@ -317,8 +320,10 @@ export interface ChannelPost {
   channelId: string;
   channelName: string;
   channelHandle: string;
+  channelCertified?: boolean;
   authorCode: string;
   authorName: string;
+  authorUid?: string;
   authorPremium?: boolean;
   caption: string;
   mediaKind: ChannelMediaKind;
@@ -329,6 +334,13 @@ export interface ChannelPost {
   thumbnailUrl?: string;
   views: number;
   reactions: Record<string, string[]>;
+  reactionCounts?: {
+    heart?: number;
+    fire?: number;
+    clap?: number;
+    laugh?: number;
+    wow?: number;
+  };
   createdAt: number;
 }
 

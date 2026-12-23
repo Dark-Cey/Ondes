@@ -9860,6 +9860,9 @@ export default function App() {
               isOnline={isOnline}
               ecoMode={ecoMode}
               buildApiHeaders={buildApiHeaders}
+              getOwnerIdToken={
+                firebaseUser ? () => firebaseUser.getIdToken() : undefined
+              }
               syncKey={profile?.syncKey}
               onSendPostToContact={(text, contactId) =>
                 void handleSendChannelPostToContact(text, contactId)

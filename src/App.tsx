@@ -661,6 +661,19 @@ export default function App() {
   });
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [focusInvitationsNonce, setFocusInvitationsNonce] = useState(0);
+  const [initialChannelInvite, setInitialChannelInvite] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const target = (params.get('canal') || params.get('channel') || '').trim();
+      if (target) {
+        sessionStorage.setItem('ondes_pending_channel_invite', target);
+        return target;
+      }
+      return sessionStorage.getItem('ondes_pending_channel_invite') || null;
+    } catch {
+      return null;
+    }
+  });
   const [urgentNotice, setUrgentNotice] =
     useState<UrgentAnnouncementNotice | null>(null);
   const [forwardingMessage, setForwardingMessage] =
@@ -4497,6 +4510,21 @@ export default function App() {
         setActiveTab('calls');
         setMobileView('list');
         params.delete('tab');
+        didConsumeUrlParam = true;
+      } else if (params.get('canal') || params.get('channel')) {
+        const target = (params.get('canal') || params.get('channel') || '').trim();
+        if (target) {
+          setInitialChannelInvite(target);
+          try {
+            sessionStorage.setItem('ondes_pending_channel_invite', target);
+          } catch {
+            // ignore storage error
+          }
+          setActiveTab('shorts');
+          setMobileView('list');
+        }
+        params.delete('canal');
+        params.delete('channel');
         didConsumeUrlParam = true;
       }
       if (didConsumeUrlParam) {
@@ -9865,6 +9893,15 @@ export default function App() {
                 firebaseUser ? () => firebaseUser.getIdToken() : undefined
               }
               syncKey={profile?.syncKey}
+              initialChannelInvite={initialChannelInvite}
+              onConsumeChannelInvite={() => {
+                setInitialChannelInvite(null);
+                try {
+                  sessionStorage.removeItem('ondes_pending_channel_invite');
+                } catch {
+                  // ignore storage error
+                }
+              }}
               onSendPostToContact={(text, contactId) =>
                 void handleSendChannelPostToContact(text, contactId)
               }

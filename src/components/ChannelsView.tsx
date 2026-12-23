@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -18,6 +19,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Share2,
   ShieldCheck,
   Trash2,
   Upload,
@@ -59,6 +61,8 @@ interface ChannelsViewProps {
   buildApiHeaders: (includeJson?: boolean, syncKeyOverride?: string) => Record<string, string>;
   getOwnerIdToken?: () => Promise<string>;
   syncKey?: string;
+  initialChannelInvite?: string | null;
+  onConsumeChannelInvite?: () => void;
   onSendPostToContact: (text: string, contactId: string) => void;
   onNotice?: (message: string) => void;
 }
@@ -199,6 +203,8 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   buildApiHeaders,
   getOwnerIdToken,
   syncKey,
+  initialChannelInvite = null,
+  onConsumeChannelInvite,
   onSendPostToContact,
   onNotice,
 }) => {
@@ -234,6 +240,8 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   // UI state
   const [errorBanner, setErrorBanner] = useState('');
   const [sharePostId, setSharePostId] = useState<string | null>(null);
+  const [showInvitePanel, setShowInvitePanel] = useState(false);
+  const [inviteCopied, setInviteCopied] = useState(false);
   const [certifyingChannelId, setCertifyingChannelId] = useState<string | null>(null);
   const [downloadingPostId, setDownloadingPostId] = useState<string | null>(null);
   const [loadedMediaIds, setLoadedMediaIds] = useState<Record<string, boolean>>({});
@@ -434,7 +442,72 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     setSelectedChannelId(channelId);
     setMobileShowPane(true);
     setShowComposer(false);
+    setShowInvitePanel(false);
     setComposerError('');
+  };
+
+  // Auto-open channel when arriving from an invite link (?canal=handle or ?channel=id)
+  useEffect(() => {
+    if (!initialChannelInvite) return;
+    const target = initialChannelInvite.trim().replace(/^@+/, '').toLowerCase();
+    if (!target) {
+      onConsumeChannelInvite?.();
+      return;
+    }
+    const found = channels.find(
+      (c) =>
+        c.id.toLowerCase() === target ||
+        (c.handle && c.handle.toLowerCase() === target)
+    );
+    if (found) {
+      setSelectedChannelId(found.id);
+      setMobileShowPane(true);
+      setShowComposer(false);
+      setShowInvitePanel(false);
+      onConsumeChannelInvite?.();
+      onNoticeRef.current?.(`Canal « ${found.name} » ouvert via le lien d’invitation.`);
+    } else if (!loading && channels.length > 0 && isOnline) {
+      // Wait briefly until first cloud sync finishes before dismissing
+      const timer = window.setTimeout(() => {
+        onConsumeChannelInvite?.();
+      }, 2500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [channels, initialChannelInvite, isOnline, loading, onConsumeChannelInvite]);
+
+  const buildChannelInviteUrl = (channel: ChannelItem): string => {
+    const slug = (channel.handle || channel.id).replace(/^@+/, '').trim();
+    return `${window.location.origin}/?canal=${encodeURIComponent(slug)}`;
+  };
+
+  const handleCopyInviteLink = async (channel: ChannelItem) => {
+    const url = buildChannelInviteUrl(channel);
+    try {
+      await navigator.clipboard.writeText(url);
+      setInviteCopied(true);
+      onNoticeRef.current?.('Lien d’invitation copié !');
+      window.setTimeout(() => setInviteCopied(false), 2000);
+    } catch {
+      onNoticeRef.current?.(`Lien : ${url}`);
+    }
+  };
+
+  const handleShareInviteLink = async (channel: ChannelItem) => {
+    const url = buildChannelInviteUrl(channel);
+    const shareText = `Rejoins mon canal Ondes « ${channel.name} » (@${channel.handle}) :`;
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `Canal Ondes : ${channel.name}`,
+          text: shareText,
+          url,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    }
+    await handleCopyInviteLink(channel);
   };
 
   const openFeed = () => {
@@ -1213,6 +1286,21 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                     </button>
                   )}
 
+                  <button
+                    type="button"
+                    onClick={() => setShowInvitePanel((v) => !v)}
+                    aria-label="Inviter par lien"
+                    title="Inviter sur ce canal par lien"
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      showInvitePanel
+                        ? 'border-teal-500 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-200'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-teal-500 hover:text-teal-700 dark:hover:text-teal-300'
+                    }`}
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Inviter</span>
+                  </button>
+
                   {isOwnerAccount && (
                     <button
                       type="button"
@@ -1269,6 +1357,93 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
             <p className="mx-auto mt-2 max-w-3xl text-xs text-slate-600 dark:text-slate-400">
               {selectedChannel.description}
             </p>
+          )}
+
+          {selectedChannel && showInvitePanel && (
+            <div className="mx-auto mt-3 max-w-3xl rounded-xl border border-teal-200 dark:border-teal-900 bg-teal-50/70 dark:bg-teal-950/35 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-teal-900 dark:text-teal-200">
+                  Lien d’invitation au canal « {selectedChannel.name} »
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowInvitePanel(false)}
+                  aria-label="Fermer"
+                  className="rounded-lg p-1 text-teal-700/70 hover:bg-teal-100 dark:text-teal-300/70 dark:hover:bg-teal-900/50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={buildChannelInviteUrl(selectedChannel)}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="flex-1 min-h-[38px] rounded-lg border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 px-3 text-xs text-slate-800 dark:text-slate-100 font-mono focus:outline-none"
+                />
+                <div className="flex gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyInviteLink(selectedChannel)}
+                    className="inline-flex min-h-[38px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3 text-xs font-medium text-white hover:bg-teal-800"
+                  >
+                    {inviteCopied ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Copié</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copier</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleShareInviteLink(selectedChannel)}
+                    className="inline-flex min-h-[38px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-lg border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-900 px-3 text-xs font-medium text-teal-800 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/40"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                    <span>Partager</span>
+                  </button>
+                </div>
+              </div>
+
+              {contacts.length > 0 && (
+                <div className="space-y-1.5 pt-1 border-t border-teal-200/70 dark:border-teal-900/70">
+                  <p className="text-[11px] font-medium text-teal-800/80 dark:text-teal-300/80">
+                    Envoyer à un contact Ondes :
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {contacts.slice(0, 12).map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          const url = buildChannelInviteUrl(selectedChannel);
+                          const text = [
+                            `📢 Rejoins mon canal Ondes : ${selectedChannel.name} (@${selectedChannel.handle})`,
+                            selectedChannel.description || '',
+                            url,
+                          ]
+                            .filter(Boolean)
+                            .join('\n');
+                          onSendPostToContact(text, c.id);
+                          setShowInvitePanel(false);
+                          onNoticeRef.current?.(`Invitation envoyée à ${c.name}.`);
+                        }}
+                        className="inline-flex min-h-[30px] items-center rounded-lg border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-teal-500"
+                      >
+                        <span className="truncate max-w-[140px]">{c.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
 

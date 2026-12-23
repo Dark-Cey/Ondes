@@ -177,6 +177,8 @@ const SARCEY_UI: Record<AppLanguage, SarceyUIStrings> = {
 
 const QUICK_PROMPTS_BY_LANG: Record<AppLanguage, string[]> = {
   fr: [
+    'Créer un canal & publier des vidéos',
+    'Télécharger une vidéo d’un canal',
     'Changer la langue (FR, EN, DE, 中文)',
     'Enregistrer un contact dans le Répertoire OND',
     'Messages éphémères (1j, 7j, 30j)',
@@ -189,6 +191,8 @@ const QUICK_PROMPTS_BY_LANG: Record<AppLanguage, string[]> = {
     'Synchroniser plusieurs appareils',
   ],
   en: [
+    'Create a channel & post videos',
+    'Download a video from a channel',
     'Change app language (FR, EN, DE, 中文)',
     'Save a contact in the OND Directory',
     'Ephemeral messages (1d, 7d, 30d)',
@@ -201,6 +205,8 @@ const QUICK_PROMPTS_BY_LANG: Record<AppLanguage, string[]> = {
     'Sync multiple devices',
   ],
   de: [
+    'Kanal erstellen & Videos posten',
+    'Video aus einem Kanal herunterladen',
     'Sprache ändern (FR, EN, DE, 中文)',
     'Kontakt im OND-Verzeichnis speichern',
     'Flüchtige Nachrichten (1T, 7T, 30T)',
@@ -213,6 +219,8 @@ const QUICK_PROMPTS_BY_LANG: Record<AppLanguage, string[]> = {
     'Mehrere Geräte synchronisieren',
   ],
   zh: [
+    '创建频道并发布视频',
+    '下载频道中的视频',
     '切换应用语言（FR、EN、DE、中文）',
     '在 OND 通讯录中保存联系人',
     '阅后即焚消息（1天、7天、30天）',
@@ -302,14 +310,14 @@ function buildWelcomeText(lang: AppLanguage, profile: UserProfile | null): strin
     profile?.name && profile.name !== 'Mon appareil' ? ` **${profile.name}**` : '';
   switch (lang) {
     case 'en':
-      return `Hello${nameSuffix}! I am **Sarcey Assistant**, your up-to-date Ondes guide.\nAsk me anything about **+242 / email sign-in**, **ephemeral messages (1d, 7d, 30d)**, **in-chat search**, **Premium groups**, **language switching**, or **offline QR / P2P transfers**.`;
+      return `Hello${nameSuffix}! I am **Sarcey Assistant**, your up-to-date Ondes guide.\nAsk me anything about **Channels** (create, search, download videos, real-time sync), **+242 / email sign-in**, **ephemeral messages (1d, 7d, 30d)**, **Premium groups**, **languages**, or **offline QR / P2P transfers**.`;
     case 'de':
-      return `Hallo${nameSuffix}! Ich bin der **Sarcey-Assistent**, Ihr aktueller Ondes-Leitfaden.\nFragen Sie mich nach der **+242 / E-Mail-Anmeldung**, **flüchtigen Nachrichten (1T, 7T, 30T)**, der **Chat-Suche**, **Premium-Gruppen**, dem **Sprachwechsel** oder **Offline-QR / P2P-Übertragungen**.`;
+      return `Hallo${nameSuffix}! Ich bin der **Sarcey-Assistent**, Ihr aktueller Ondes-Leitfaden.\nFragen Sie mich nach **Kanälen** (erstellen, suchen, Videos herunterladen, Echtzeit-Sync), der **+242 / E-Mail-Anmeldung**, **flüchtigen Nachrichten (1T, 7T, 30T)**, **Premium-Gruppen**, **Sprachen** oder **Offline-QR / P2P-Übertragungen**.`;
     case 'zh':
-      return `你好${nameSuffix}！我是 **Sarcey 助手**，你的 Ondes 实时使用向导。\n欢迎向我咨询 **+242 手机号/邮箱登录**、**阅后即焚消息（1天/7天/30天）**、**聊天内搜索**、**高级版群组**、**语言切换** 或 **无网络二维码 / P2P 传输** 等问题。`;
+      return `你好${nameSuffix}！我是 **Sarcey 助手**，你的 Ondes 实时使用向导。\n欢迎向我咨询 **频道**（创建、搜索、下载视频、实时同步）、**+242 手机号/邮箱登录**、**阅后即焚消息（1天/7天/30天）**、**高级版群组**、**语言切换** 或 **无网络二维码 / P2P 传输** 等问题。`;
     case 'fr':
     default:
-      return `Bonjour${nameSuffix} ! Je suis **Sarcey Assistant**, votre guide Ondes à jour.\nPosez-moi vos questions sur la connexion **+242 / e-mail**, les **messages éphémères (1j, 7j, 30j)**, la **recherche dans les discussions**, les **groupes Premium**, les **langues**, ou les transferts **QR / P2P sans internet**.`;
+      return `Bonjour${nameSuffix} ! Je suis **Sarcey Assistant**, votre guide Ondes à jour.\nPosez-moi vos questions sur les **Canaux** (créer, rechercher, télécharger des vidéos, synchro temps réel), la connexion **+242 / e-mail**, les **messages éphémères (1j, 7j, 30j)**, les **groupes Premium**, les **langues**, ou les transferts **QR / P2P sans internet**.`;
   }
 }
 
@@ -434,6 +442,12 @@ function getOfflineGuideReply(
     )
   ) {
     topic = 'language';
+  } else if (hasAny('canal', 'canaux', 'chaine', 'chaîne', 'channel', 'kanal', 'kanale', '频道', 'short', 'tiktok', '短视频', 'youtube')) {
+    topic = 'shorts';
+  } else if (
+    hasAny('telecharger video', 'télécharger vidéo', 'telecharger une video', 'télécharger une vidéo', 'download video', 'video herunterladen', '下载视频', 'enregistrer la video', 'save video')
+  ) {
+    topic = 'shorts';
   } else if (hasAny('groupe', 'groupé', 'group chat', 'group call', 'gruppe', 'gruppen', '群聊', '群组')) {
     topic = 'groups';
   } else if (
@@ -499,8 +513,6 @@ function getOfflineGuideReply(
     topic = 'auth';
   } else if (hasAny('repertoire', 'annuaire', 'directory', 'verzeichnis', '通讯录')) {
     topic = 'directory';
-  } else if (hasAny('canal', 'canaux', 'channel', 'kanal', 'kanale', '频道', 'short', 'tiktok', '短视频')) {
-    topic = 'shorts';
   } else if (hasAny('statut', '24h', 'story', 'status', '动态')) {
     topic = 'status';
   } else if (
@@ -727,25 +739,25 @@ function getOfflineGuideReply(
   if (isIdentityQuestion) {
     switch (lang) {
       case 'en':
-        return `I am **Sarcey Assistant**, your built-in guide on **Ondes**. My offline guide covers app features (contacts and **Directory**, offline QR/P2P messaging, 24h statuses, languages, calls, and Premium).`;
+        return `I am **Sarcey Assistant**, your built-in guide on **Ondes**. My offline guide covers app features (**Channels**, contacts and **Directory**, offline QR/P2P messaging, 24h statuses, languages, calls, and Premium).`;
       case 'de':
-        return `Ich bin der **Sarcey-Assistent**, Ihr integrierter Leitfaden für **Ondes**. Mein Offline-Leitfaden erklärt die App-Funktionen (Kontakte & **Verzeichnis**, Offline-Nachrichten per QR/P2P, 24h-Status, Sprachen, Anrufe und Premium).`;
+        return `Ich bin der **Sarcey-Assistent**, Ihr integrierter Leitfaden für **Ondes**. Mein Offline-Leitfaden erklärt die App-Funktionen (**Kanäle**, Kontakte & **Verzeichnis**, Offline-Nachrichten per QR/P2P, 24h-Status, Sprachen, Anrufe und Premium).`;
       case 'zh':
-        return `我是 **Sarcey 助手**，你的 **Ondes** 内置使用向导。我的离线指南涵盖应用功能（联系人与**通讯录**、二维码/P2P 离线消息、24小时动态、语言切换、通话及高级版）。`;
+        return `我是 **Sarcey 助手**，你的 **Ondes** 内置使用向导。我的离线指南涵盖应用功能（**频道**、联系人与**通讯录**、二维码/P2P 离线消息、24小时动态、语言切换、通话及高级版）。`;
       default:
-        return `Je suis **Sarcey Assistant**, votre guide intégré sur **Ondes**. Mon script contient uniquement les réponses liées au fonctionnement de l’application (contacts et **Répertoire**, messages hors ligne par QR/P2P, langues, statuts 24h, appels et Premium).`;
+        return `Je suis **Sarcey Assistant**, votre guide intégré sur **Ondes**. Mon script contient uniquement les réponses liées au fonctionnement de l’application (**Canaux**, contacts et **Répertoire**, messages hors ligne par QR/P2P, langues, statuts 24h, appels et Premium).`;
     }
   }
 
   switch (lang) {
     case 'en':
-      return `I'm honestly sorry${userFirstName}, but my current offline guide does not have the answer to that question.\n\nI can only answer topics covered in my **Ondes** guide (sign-in, **OND Directory**, languages, 24h statuses, offline QR/P2P transfers, calls, and Premium). Try rephrasing if your question is about the app.`;
+      return `I'm honestly sorry${userFirstName}, but my current offline guide does not have the answer to that question.\n\nI can only answer topics covered in my **Ondes** guide (**Channels**, sign-in, **OND Directory**, languages, 24h statuses, offline QR/P2P transfers, calls, and Premium). Try rephrasing if your question is about the app.`;
     case 'de':
-      return `Es tut mir ehrlich leid${userFirstName}, aber in meinem aktuellen Offline-Leitfaden habe ich keine Antwort auf diese Frage.\n\nIch kann nur Themen aus meinem **Ondes**-Leitfaden beantworten (Anmeldung, **OND-Verzeichnis**, Sprachen, 24h-Status, Offline-Übertragung per QR/P2P, Anrufe und Premium). Formulieren Sie die Frage gerne neu, falls sie die App betrifft.`;
+      return `Es tut mir ehrlich leid${userFirstName}, aber in meinem aktuellen Offline-Leitfaden habe ich keine Antwort auf diese Frage.\n\nIch kann nur Themen aus meinem **Ondes**-Leitfaden beantworten (**Kanäle**, Anmeldung, **OND-Verzeichnis**, Sprachen, 24h-Status, Offline-Übertragung per QR/P2P, Anrufe und Premium). Formulieren Sie die Frage gerne neu, falls sie die App betrifft.`;
     case 'zh':
-      return `非常抱歉${userFirstName}，我当前的离线指南中没有这个问题的答案。\n\n我只能确切回答 **Ondes** 指南中涵盖的功能（登录、**OND 通讯录**、语言切换、24小时动态、二维码/P2P 离线传输、通话与高级版）。如果问题与应用相关，请换个说法再试试。`;
+      return `非常抱歉${userFirstName}，我当前的离线指南中没有这个问题的答案。\n\n我只能确切回答 **Ondes** 指南中涵盖的功能（**频道**、登录、**OND 通讯录**、语言切换、24小时动态、二维码/P2P 离线传输、通话与高级版）。如果问题与应用相关，请换个说法再试试。`;
     default:
-      return `Je suis sincèrement désolé${userFirstName}, mais dans mon script actuel je n’ai pas la réponse à cette question.\n\nJe ne peux répondre avec certitude qu’aux sujets prévus dans mon guide **Ondes** (connexion, **Répertoire OND**, langues, statuts 24h, envois sans internet par QR ou P2P, appels et certification Premium). Essayez de reformuler si votre question concerne l’application.`;
+      return `Je suis sincèrement désolé${userFirstName}, mais dans mon script actuel je n’ai pas la réponse à cette question.\n\nJe ne peux répondre avec certitude qu’aux sujets prévus dans mon guide **Ondes** (**Canaux**, connexion, **Répertoire OND**, langues, statuts 24h, envois sans internet par QR ou P2P, appels et certification Premium). Essayez de reformuler si votre question concerne l’application.`;
   }
 }
 
@@ -795,11 +807,11 @@ function buildLocalizedTopicAnswer(
       case 'directory':
         return `The **Directory** tab stores all your Ondes contacts:\n1. Open **Directory** and enter your contact's name and **OND-XXXX** code (or scan their QR card).\n2. Saved OND contacts appear directly in **Chats** so you can start a conversation in one tap.`;
       case 'shorts':
-        return `In the **Channels** tab (Telegram-style), you can:\n1. Tap **Create** to open your own public channel with a **@handle** and description.\n2. Publish your own videos (MP4, WebM, MOV up to 25 MB), **YouTube/TikTok links**, or text announcements.\n3. Subscribe to other creators' channels, react with emojis, and share posts in your chats.`;
+        return `In the **Channels** tab (Telegram-style), you can:\n1. Tap **Create** to launch a public channel with a **@handle** and description — anyone can search it by name or **@handle** and subscribe.\n2. Publish videos (MP4, WebM, MOV up to 25 MB), **YouTube / TikTok / HTTPS links**, or text posts.\n3. Tap **Download** on any uploaded video to save it to your device (YouTube/TikTok posts offer an **Open** button).\n4. Channels, posts, subscriptions, views, and reactions **sync in real time across devices** (sign in with the same **Google account** to manage your channel from another device). Only the **Ondes owner** can officially certify a channel.`;
       case 'status':
         return `To post or refresh a 24-hour status:\n1. Tap **My status** in the *24h Statuses* bar above your chats (supports text, photo, or voice memo, plus heart likes).\n2. If statuses look out of sync between devices, tap **Refresh** in the top bar.`;
       case 'multidevice':
-        return `To use and sync your account on multiple devices:\n1. Open **My Profile** then **Multi-device** to show your linking QR (**ONDESYNC1:**) and secret key.\n2. On your second device, scan that QR via **Scan QR** (or enter code **${codeOrPlaceholder}** and the key).\n3. Tap **Refresh** at the top to force immediate sync of messages, contacts, and statuses.`;
+        return `To use and sync your account on multiple devices:\n1. Open **My Profile** then **Multi-device** to show your linking QR (**ONDESYNC1:**) and secret key.\n2. On your second device, scan that QR via **Scan QR** (or enter code **${codeOrPlaceholder}** and the key).\n3. **Channels**, posts, and subscriptions sync automatically in real time (use the same Google account to publish in your channels). Tap **Refresh** anytime to force sync.`;
       case 'attachments':
         return `To send and play files, drawings, or voice memos:\n1. Inside a chat, use the **Paperclip** (PDF, text, audio, video up to 6 MB), **Image**, **Express Drawing**, or **Mic**.\n2. Voice memos play directly inside the message bubble (with voice effects and 1× / 1.5× / 2× speed) and documents include a **Read** button.`;
       case 'contacts':
@@ -827,7 +839,7 @@ function buildLocalizedTopicAnswer(
       case 'search':
         return `To find a message or jump back to the bottom of a long chat:\n1. Tap the **Magnifying glass (Search)** icon in the chat header and type a word to step through matches.\n2. **Date separators** (*Today*, *Yesterday*…) mark each day.\n3. When scrolling up, a floating **Bottom** button appears at the bottom-right to jump straight to the latest messages.`;
       case 'eco':
-        return `**Ultra-Eco Mode** minimizes mobile data usage on slow connections:\n1. Open **My Profile** and turn on **Ultra-Eco Mode**.\n2. Background sync runs less often, outgoing photos are lighter, and incoming media or TikTok Shorts load only when tapped.`;
+        return `**Ultra-Eco Mode** minimizes mobile data usage on slow connections:\n1. Open **My Profile** and turn on **Ultra-Eco Mode**.\n2. Background sync runs less often, outgoing photos are lighter, and incoming media or Channel videos load only when tapped.`;
     }
   }
 
@@ -848,11 +860,11 @@ function buildLocalizedTopicAnswer(
       case 'directory':
         return `Im Tab **Verzeichnis** speichern Sie alle Ondes-Kontakte:\n1. Öffnen Sie **Verzeichnis** und geben Sie Name und **OND-XXXX**-Code ein (oder scannen Sie den QR-Code).\n2. Gespeicherte Kontakte erscheinen direkt unter **Chats** für den Start mit einem Tipp.`;
       case 'shorts':
-        return `Im Tab **Kanäle** (wie bei Telegram) können Sie:\n1. Über **Erstellen** einen eigenen Kanal mit **@Handle** und Beschreibung anlegen.\n2. Eigene Videos (MP4, WebM, MOV bis 25 MB), **YouTube-/TikTok-Links** oder Textbeiträge veröffentlichen.\n3. Andere Kanäle abonnieren, mit Emojis reagieren und Beiträge im Chat teilen.`;
+        return `Im Tab **Kanäle** (wie bei Telegram) können Sie:\n1. Über **Erstellen** einen öffentlichen Kanal mit **@Handle** und Beschreibung anlegen – jeder kann ihn per Name oder **@Handle** suchen und abonnieren.\n2. Eigene Videos (MP4, WebM, MOV bis 25 MB), **YouTube-/TikTok-/HTTPS-Links** oder Textbeiträge veröffentlichen.\n3. Über **Herunterladen** hochgeladene Videos direkt auf dem Gerät speichern (YouTube-/TikTok-Beiträge bieten **Öffnen**).\n4. Kanäle, Beiträge, Abos, Aufrufe und Reaktionen werden **in Echtzeit über alle Geräte synchronisiert** (für das Verwalten eines eigenen Kanals auf einem zweiten Gerät dasselbe **Google-Konto** verwenden). Nur der **Ondes-Eigentümer** darf Kanäle offiziell zertifizieren.`;
       case 'status':
         return `Um einen 24-Stunden-Status zu posten oder zu aktualisieren:\n1. Tippen Sie auf **Mein Status** in der Leiste *24h-Status* über Ihren Chats (Text, Foto oder Sprachmemo, mit Herz-Likes).\n2. Bei Verzögerungen zwischen Geräten tippen Sie oben auf **Aktualisieren**.`;
       case 'multidevice':
-        return `So nutzen und synchronisieren Sie Ihr Konto auf mehreren Geräten:\n1. Öffnen Sie **Mein Profil** → **Multi-Gerät**, um Ihren Verknüpfungs-QR (**ONDESYNC1:**) und geheimen Schlüssel anzuzeigen.\n2. Scannen Sie diesen QR auf dem zweiten Gerät via **QR scannen** (oder geben Sie **${codeOrPlaceholder}** und den Schlüssel ein).\n3. Tippen Sie oben auf **Aktualisieren**, um Nachrichten, Kontakte und Status sofort abzugleichen.`;
+        return `So nutzen und synchronisieren Sie Ihr Konto auf mehreren Geräten:\n1. Öffnen Sie **Mein Profil** → **Multi-Gerät**, um Ihren Verknüpfungs-QR (**ONDESYNC1:**) und geheimen Schlüssel anzuzeigen.\n2. Scannen Sie diesen QR auf dem zweiten Gerät via **QR scannen** (oder geben Sie **${codeOrPlaceholder}** und den Schlüssel ein).\n3. **Kanäle**, Beiträge und Abos werden automatisch in Echtzeit synchronisiert (dasselbe Google-Konto für eigene Kanal-Verwaltung nutzen). Tippen Sie jederzeit auf **Aktualisieren**.`;
       case 'attachments':
         return `Zum Senden und Abspielen von Dateien, Zeichnungen oder Sprachmemos:\n1. Nutzen Sie im Chat die **Büroklammer** (PDF, Text, Audio, Video bis 6 MB), **Bild**, **Schnellzeichnung** oder **Mikrofon**.\n2. Sprachmemos laufen direkt in der Sprechblase (mit Stimmeffekten und 1× / 1.5× / 2× Tempo), Dokumente bieten **Lesen**.`;
       case 'contacts':
@@ -880,7 +892,7 @@ function buildLocalizedTopicAnswer(
       case 'search':
         return `So finden Sie eine Nachricht oder springen in langen Chats nach unten:\n1. Tippen Sie oben im Chat auf die **Lupe (Suchen)** und geben Sie ein Wort ein, um zwischen Treffern zu wechseln.\n2. **Datumstrenner** (*Heute*, *Gestern*…) markieren jeden Tag.\n3. Beim Hochscrollen erscheint unten rechts eine schwebende Schaltfläche **Nach unten**.`;
       case 'eco':
-        return `Der **Ultra-Sparmodus** reduziert den Datenverbrauch bei schwachem Netz:\n1. Öffnen Sie **Mein Profil** und aktivieren Sie **Ultra-Sparmodus**.\n2. Hintergrund-Sync läuft seltener, gesendete Fotos werden stärker komprimiert und empfangene Medien/Shorts laden erst beim Antippen.`;
+        return `Der **Ultra-Sparmodus** reduziert den Datenverbrauch bei schwachem Netz:\n1. Öffnen Sie **Mein Profil** und aktivieren Sie **Ultra-Sparmodus**.\n2. Hintergrund-Sync läuft seltener, gesendete Fotos werden stärker komprimiert und empfangene Medien oder Kanal-Videos laden erst beim Antippen.`;
     }
   }
 
@@ -901,11 +913,11 @@ function buildLocalizedTopicAnswer(
       case 'directory':
         return `**通讯录** 标签用于保存你的所有 Ondes 联系人：\n1. 打开 **通讯录**，输入对方姓名和 **OND-XXXX** 编号（或扫描对方二维码）。\n2. 保存后，联系人会直接出现在 **聊天** 列表中，点击即可开始对话。`;
       case 'shorts':
-        return `在 **频道** 标签中（类似 Telegram 频道），你可以：\n1. 点击 **创建** 建立自己的公开频道，设置 **@用户名** 和简介。\n2. 发布本地视频（MP4、WebM、MOV，最大 25 MB）、**YouTube / TikTok 链接** 或文字公告。\n3. 订阅其他创作者的频道、发送表情回应并分享到聊天中。`;
+        return `在 **频道** 标签中（类似 Telegram 频道），你可以：\n1. 点击 **创建** 建立公开频道，设置 **@用户名** 和简介——所有人都能按名称或 **@用户名** 搜索并订阅。\n2. 发布本地视频（MP4、WebM、MOV，最大 25 MB）、**YouTube / TikTok / HTTPS 链接** 或文字公告。\n3. 点击上传视频下的 **下载** 即可保存到手机或电脑（YouTube/TikTok 链接提供 **打开** 按钮）。\n4. 频道、动态、订阅、浏览量与表情回应会 **在所有设备间实时同步**（在另一台设备上管理同一频道时请登录同一个 **Google 账号**）。只有 **Ondes 平台所有者** 可以官方认证频道。`;
       case 'status':
         return `发布或刷新 24 小时动态：\n1. 点击聊天列表上方 *24小时动态* 栏中的 **我的动态**（支持文字、照片、语音备忘录及爱心点赞）。\n2. 若多设备间动态未同步，可点击顶部 **刷新** 按钮。`;
       case 'multidevice':
-        return `在多台设备上同步使用同一账号：\n1. 打开 **我的资料** → **多设备**，查看关联二维码（**ONDESYNC1:**）与密钥。\n2. 在另一台设备上点击 **扫描二维码** 扫码（或输入编号 **${codeOrPlaceholder}** 与密钥）。\n3. 点击顶部 **刷新** 即可立即同步消息、联系人和动态。`;
+        return `在多台设备上同步使用同一账号：\n1. 打开 **我的资料** → **多设备**，查看关联二维码（**ONDESYNC1:**）与密钥。\n2. 在另一台设备上点击 **扫描二维码** 扫码（或输入编号 **${codeOrPlaceholder}** 与密钥）。\n3. **频道**、内容与订阅会自动实时同步（管理同一频道请使用同一 Google 账号），随时可点击 **刷新** 强制同步。`;
       case 'attachments':
         return `发送和查看文件、画板与语音消息：\n1. 在聊天框中使用 **回形针**（支持最大 6 MB 的 PDF、文本、音频、视频）、**图片**、**手绘涂鸦** 或 **麦克风**。\n2. 语音消息可直接在气泡内播放（支持变声特效与 1× / 1.5× / 2× 倍速），文档支持点击 **阅读**。`;
       case 'contacts':
@@ -931,7 +943,7 @@ function buildLocalizedTopicAnswer(
       case 'search':
         return `查找聊天内容或快速回到底部：\n1. 点击聊天窗口顶部的 **放大镜（搜索）** 图标，输入关键词即可逐条跳转结果。\n2. 聊天中会自动显示 **日期分隔线**（*今天*、*昨天* 等）。\n3. 向上翻看历史记录时，右下角会出现悬浮 **回到底部** 按钮。`;
       case 'eco':
-        return `**极简省流模式** 适合弱网或流量有限时使用：\n1. 打开 **我的资料** 并开启 **极简省流模式**。\n2. 系统会降低后台同步频率、进一步压缩发送的图片，收到的媒体和 TikTok 短视频仅在你点击后才加载。`;
+        return `**极简省流模式** 适合弱网或流量有限时使用：\n1. 打开 **我的资料** 并开启 **极简省流模式**。\n2. 系统会降低后台同步频率、进一步压缩发送的图片，收到的媒体和频道视频仅在你点击后才加载。`;
     }
   }
 
@@ -952,11 +964,11 @@ function buildLocalizedTopicAnswer(
     case 'directory':
       return `L’onglet **Répertoire** sert à enregistrer tous vos contacts Ondes :\n1. Ouvrez **Répertoire** puis saisissez le nom et le code **OND-XXXX** de votre correspondant (ou scannez son QR).\n2. Une fois enregistrés, vos contacts OND apparaissent directement dans l’écran **Chats** pour démarrer une discussion en un clic.`;
     case 'shorts':
-      return `Dans l’onglet **Canaux** (façon Telegram), vous pouvez :\n1. Cliquer sur **Créer** pour lancer votre propre canal public avec un **@identifiant** et une description.\n2. Publier vos propres vidéos (MP4, WebM, MOV jusqu’à 25 Mo), des liens **YouTube / TikTok** ou des annonces texte.\n3. Vous abonner aux canaux d’autres créateurs, réagir et partager les publications dans vos discussions.`;
+      return `Dans l’onglet **Canaux** (façon Telegram), vous pouvez :\n1. Cliquer sur **Créer** pour lancer un canal public avec un **@identifiant** et une description — n’importe quel utilisateur peut le rechercher et s’y abonner.\n2. Publier des vidéos (MP4, WebM, MOV jusqu’à 25 Mo), des liens **YouTube / TikTok / HTTPS** ou des annonces texte.\n3. Toucher **Télécharger** sur les vidéos publiées pour les enregistrer sur votre téléphone ou PC (les liens YouTube/TikTok proposent **Ouvrir**).\n4. Les canaux, publications, abonnements, vues et réactions se **synchronisent en temps réel sur tous vos appareils** via le cloud (utilisez le même compte **Google** pour gérer votre canal ailleurs). Seul le **propriétaire d’Ondes** peut certifier officiellement une chaîne.`;
     case 'status':
       return `Pour publier ou actualiser un statut valable 24 heures :\n1. Touchez **Mon statut** dans le bandeau *Statuts 24h* au-dessus de vos contacts (avec texte, photo ou mémo vocal, et possibilité d’aimer avec le cœur).\n2. En cas de décalage entre appareils, touchez **Actualiser** dans la barre du haut ou sur le bandeau des statuts.`;
     case 'multidevice':
-      return `Pour utiliser et synchroniser votre compte sur plusieurs appareils :\n1. Ouvrez **Mon profil** puis l’onglet **Multi-appareils** pour afficher votre QR de liaison (**ONDESYNC1:**) et votre clé secrète.\n2. Sur le second appareil, scannez ce QR via **Scanner QR** (ou saisissez le code **${codeOrPlaceholder}** et la clé).\n3. Utilisez le bouton **Actualiser** en haut pour forcer la mise à jour immédiate des messages, contacts et statuts.`;
+      return `Pour utiliser et synchroniser votre compte sur plusieurs appareils :\n1. Ouvrez **Mon profil** puis l’onglet **Multi-appareils** pour afficher votre QR de liaison (**ONDESYNC1:**) et votre clé secrète.\n2. Sur le second appareil, scannez ce QR via **Scanner QR** (ou saisissez le code **${codeOrPlaceholder}** et la clé).\n3. Les **Canaux**, publications et abonnements se synchronisent automatiquement en temps réel (connectez le même compte Google pour publier dans vos canaux). Utilisez **Actualiser** pour forcer la mise à jour.`;
     case 'attachments':
       return `Pour envoyer et lire des fichiers, dessins ou vocaux :\n1. Dans une discussion, utilisez le **Trombone** (PDF, texte, audio, vidéo jusqu’à 6 Mo), l’**Image**, le **Dessin express** ou le **Micro**.\n2. Les mémos vocaux se lisent directement dans la bulle (avec effets de voix et vitesse 1× / 1.5× / 2×) et les documents disposent d’un bouton **Lire**.`;
     case 'contacts':
@@ -984,7 +996,7 @@ function buildLocalizedTopicAnswer(
     case 'search':
       return `Pour retrouver un message ou revenir en bas d’une longue discussion :\n1. Touchez l’icône **Loupe (Rechercher)** dans l’en-tête de la conversation puis tapez un mot pour naviguer d’un résultat à l’autre.\n2. Des **séparateurs de date** (*Aujourd’hui*, *Hier*…) indiquent chaque changement de jour.\n3. Si vous remontez loin dans l’historique, un bouton flottant **Bas** apparaît en bas à droite pour revenir immédiatement aux derniers messages.`;
     case 'eco':
-      return `Le **Mode Ultra-Éco** permet de consommer le minimum de Mo sur un petit forfait ou une connexion lente :\n1. Ouvrez **Mon profil** puis activez **Mode Ultra-Éco**.\n2. Les synchronisations en arrière-plan sont fortement espacées, vos photos envoyées sont plus légères, et les médias reçus ou Shorts TikTok ne se chargent que lorsque vous touchez dessus.`;
+      return `Le **Mode Ultra-Éco** permet de consommer le minimum de Mo sur un petit forfait ou une connexion lente :\n1. Ouvrez **Mon profil** puis activez **Mode Ultra-Éco**.\n2. Les synchronisations en arrière-plan sont fortement espacées, vos photos envoyées sont plus légères, et les médias reçus ou vidéos des Canaux ne se chargent que lorsque vous touchez dessus.`;
   }
 }
 

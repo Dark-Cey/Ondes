@@ -9625,6 +9625,111 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
     });
   });
 
+  interface ChannelLiveChatMsg {
+    id: string;
+    senderCode: string;
+    senderName: string;
+    text: string;
+    createdAt: number;
+  }
+
+  interface ChannelLiveViewer {
+    code: string;
+    name: string;
+    ws: WebSocket;
+    joinedAt: number;
+  }
+
+  interface ChannelLiveSession {
+    channelId: string;
+    channelName: string;
+    hostCode: string;
+    hostName: string;
+    hostWs: WebSocket;
+    title: string;
+    startedAt: number;
+    maxViewers: number;
+    viewers: Map<string, ChannelLiveViewer>;
+    messages: ChannelLiveChatMsg[];
+  }
+
+  const MAX_CHANNEL_LIVE_VIEWERS = 20;
+  const ALLOWED_LIVE_EMOJIS = new Set(['❤️', '🔥', '👏', '😂', '😮', '🎉']);
+  const activeChannelLives = new Map<string, ChannelLiveSession>();
+  const wsLastLiveChatAt = new WeakMap<WebSocket, number>();
+
+  const toPublicChannelLive = (live: ChannelLiveSession) => ({
+    channelId: live.channelId,
+    channelName: live.channelName,
+    hostCode: live.hostCode,
+    hostName: live.hostName,
+    title: live.title,
+    viewerCount: live.viewers.size,
+    maxViewers: live.maxViewers,
+    startedAt: live.startedAt,
+  });
+
+  const safeWsSend = (sock: WebSocket, payload: unknown) => {
+    if (sock.readyState === sock.OPEN) {
+      try {
+        sock.send(JSON.stringify(payload));
+      } catch {
+        // ignore closed socket
+      }
+    }
+  };
+
+  const broadcastToAllRegisteredSockets = (payload: unknown) => {
+    const serialized = JSON.stringify(payload);
+    for (const set of wsClientsByCode.values()) {
+      for (const sock of set) {
+        if (sock.readyState === sock.OPEN) {
+          try {
+            sock.send(serialized);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  };
+
+  const broadcastToLiveRoom = (live: ChannelLiveSession, payload: unknown) => {
+    const serialized = JSON.stringify(payload);
+    if (live.hostWs.readyState === live.hostWs.OPEN) {
+      try {
+        live.hostWs.send(serialized);
+      } catch {
+        // ignore
+      }
+    }
+    for (const viewer of live.viewers.values()) {
+      if (viewer.ws.readyState === viewer.ws.OPEN) {
+        try {
+          viewer.ws.send(serialized);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+
+  const endChannelLive = (channelId: string) => {
+    const live = activeChannelLives.get(channelId);
+    if (!live) return;
+    activeChannelLives.delete(channelId);
+    broadcastToLiveRoom(live, { type: 'live:ended', channelId });
+    broadcastToAllRegisteredSockets({ type: 'live:ended', channelId });
+  };
+
+  app.get('/api/channels/lives', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const lives = Array.from(activeChannelLives.values())
+      .map(toPublicChannelLive)
+      .sort((a, b) => b.startedAt - a.startedAt);
+    res.json({ lives });
+  });
+
   const httpServer = http.createServer(app);
   httpServer.keepAliveTimeout = 120_000;
   httpServer.headersTimeout = 125_000;
@@ -9716,6 +9821,17 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
           toCode?: string;
           groupCode?: string;
           isTyping?: boolean;
+          channelId?: string;
+          channelName?: string;
+          hostName?: string;
+          viewerName?: string;
+          senderName?: string;
+          title?: string;
+          text?: string;
+          emoji?: string;
+          kind?: string;
+          sdp?: string;
+          candidate?: unknown;
         };
         if (msg.type === 'register' && typeof msg.code === 'string') {
           const nextCode = msg.code.trim().toUpperCase();
@@ -9867,6 +9983,273 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
           }
           markAckDeliveredOnAccount(toCode, ack.messageId);
           pushToUserSockets(toCode, { type: 'relay:ack', ack });
+        } else if (msg.type === 'live:list' && registeredCode) {
+          safeWsSend(ws, {
+            type: 'live:list',
+            lives: Array.from(activeChannelLives.values()).map(toPublicChannelLive),
+          });
+        } else if (
+          msg.type === 'live:start' &&
+          registeredCode &&
+          typeof msg.channelId === 'string' &&
+          /^ch-[a-zA-Z0-9_-]{3,60}$/.test(msg.channelId.trim())
+        ) {
+          const channelId = msg.channelId.trim();
+          const storedChannel = channelsStore.get(channelId);
+          if (
+            storedChannel &&
+            storedChannel.ownerCode.toUpperCase() !== registeredCode
+          ) {
+            safeWsSend(ws, {
+              type: 'live:error',
+              channelId,
+              error: 'Seul le créateur du canal peut lancer un direct ici.',
+            });
+            return;
+          }
+          // Close any previous live hosted by this socket
+          for (const [existingId, existingLive] of activeChannelLives.entries()) {
+            if (existingLive.hostWs === ws || existingId === channelId) {
+              if (existingId === channelId && existingLive.hostCode !== registeredCode) {
+                safeWsSend(ws, {
+                  type: 'live:error',
+                  channelId,
+                  error: 'Un direct est déjà en cours sur ce canal.',
+                });
+                return;
+              }
+              endChannelLive(existingId);
+            }
+          }
+          const senderAcc = accountByCode.get(registeredCode);
+          const channelName =
+            (typeof msg.channelName === 'string' && msg.channelName.trim().slice(0, 80)) ||
+            storedChannel?.name ||
+            'Canal Ondes';
+          const hostName =
+            (typeof msg.hostName === 'string' && msg.hostName.trim().slice(0, 64)) ||
+            senderAcc?.name ||
+            registeredCode;
+          const title =
+            (typeof msg.title === 'string' && msg.title.trim().slice(0, 120)) ||
+            `Direct — ${channelName}`;
+
+          const live: ChannelLiveSession = {
+            channelId,
+            channelName,
+            hostCode: registeredCode,
+            hostName,
+            hostWs: ws,
+            title,
+            startedAt: Date.now(),
+            maxViewers: MAX_CHANNEL_LIVE_VIEWERS,
+            viewers: new Map(),
+            messages: [],
+          };
+          activeChannelLives.set(channelId, live);
+          const publicLive = toPublicChannelLive(live);
+          safeWsSend(ws, { type: 'live:started', channelId, live: publicLive });
+          broadcastToAllRegisteredSockets({
+            type: 'live:updated',
+            channelId,
+            live: publicLive,
+          });
+        } else if (
+          msg.type === 'live:stop' &&
+          registeredCode &&
+          typeof msg.channelId === 'string'
+        ) {
+          const live = activeChannelLives.get(msg.channelId.trim());
+          if (live && live.hostCode === registeredCode) {
+            endChannelLive(live.channelId);
+          }
+        } else if (
+          msg.type === 'live:join' &&
+          registeredCode &&
+          typeof msg.channelId === 'string'
+        ) {
+          const channelId = msg.channelId.trim();
+          const live = activeChannelLives.get(channelId);
+          if (!live) {
+            safeWsSend(ws, {
+              type: 'live:error',
+              channelId,
+              error: 'Ce direct n’est plus en cours.',
+            });
+            return;
+          }
+          if (live.hostCode === registeredCode) {
+            safeWsSend(ws, {
+              type: 'live:started',
+              channelId,
+              live: toPublicChannelLive(live),
+            });
+            return;
+          }
+          if (
+            !live.viewers.has(registeredCode) &&
+            live.viewers.size >= live.maxViewers
+          ) {
+            safeWsSend(ws, {
+              type: 'live:error',
+              channelId,
+              error: `Ce direct est complet (${live.maxViewers} spectateurs maximum).`,
+            });
+            return;
+          }
+          const viewerAcc = accountByCode.get(registeredCode);
+          const viewerName =
+            (typeof msg.viewerName === 'string' && msg.viewerName.trim().slice(0, 64)) ||
+            viewerAcc?.name ||
+            registeredCode;
+          live.viewers.set(registeredCode, {
+            code: registeredCode,
+            name: viewerName,
+            ws,
+            joinedAt: Date.now(),
+          });
+          const publicLive = toPublicChannelLive(live);
+          safeWsSend(ws, {
+            type: 'live:joined',
+            channelId,
+            live: publicLive,
+            messages: live.messages,
+          });
+          safeWsSend(live.hostWs, {
+            type: 'live:viewer_joined',
+            channelId,
+            viewerCode: registeredCode,
+            viewerName,
+          });
+          broadcastToAllRegisteredSockets({
+            type: 'live:updated',
+            channelId,
+            live: publicLive,
+          });
+        } else if (
+          msg.type === 'live:leave' &&
+          registeredCode &&
+          typeof msg.channelId === 'string'
+        ) {
+          const channelId = msg.channelId.trim();
+          const live = activeChannelLives.get(channelId);
+          if (live && live.viewers.delete(registeredCode)) {
+            safeWsSend(live.hostWs, {
+              type: 'live:viewer_left',
+              channelId,
+              viewerCode: registeredCode,
+            });
+            broadcastToAllRegisteredSockets({
+              type: 'live:updated',
+              channelId,
+              live: toPublicChannelLive(live),
+            });
+          }
+        } else if (
+          msg.type === 'live:signal' &&
+          registeredCode &&
+          typeof msg.channelId === 'string' &&
+          typeof msg.toCode === 'string' &&
+          (msg.kind === 'offer' || msg.kind === 'answer' || msg.kind === 'ice')
+        ) {
+          const channelId = msg.channelId.trim();
+          const toCode = msg.toCode.trim().toUpperCase();
+          const live = activeChannelLives.get(channelId);
+          if (!live) return;
+          if (
+            msg.sdp !== undefined &&
+            (typeof msg.sdp !== 'string' || msg.sdp.length > 65536)
+          ) {
+            return;
+          }
+          if (msg.candidate !== undefined) {
+            try {
+              if (JSON.stringify(msg.candidate).length > 8192) return;
+            } catch {
+              return;
+            }
+          }
+          if (registeredCode === live.hostCode) {
+            const viewer = live.viewers.get(toCode);
+            if (!viewer) return;
+            safeWsSend(viewer.ws, {
+              type: 'live:signal',
+              channelId,
+              fromCode: registeredCode,
+              kind: msg.kind,
+              sdp: msg.sdp,
+              candidate: msg.candidate,
+            });
+          } else if (
+            live.viewers.has(registeredCode) &&
+            toCode === live.hostCode
+          ) {
+            safeWsSend(live.hostWs, {
+              type: 'live:signal',
+              channelId,
+              fromCode: registeredCode,
+              kind: msg.kind,
+              sdp: msg.sdp,
+              candidate: msg.candidate,
+            });
+          }
+        } else if (
+          msg.type === 'live:chat' &&
+          registeredCode &&
+          typeof msg.channelId === 'string' &&
+          typeof msg.text === 'string'
+        ) {
+          const channelId = msg.channelId.trim();
+          const live = activeChannelLives.get(channelId);
+          if (!live) return;
+          const isMember =
+            registeredCode === live.hostCode || live.viewers.has(registeredCode);
+          if (!isMember) return;
+          const lastAt = wsLastLiveChatAt.get(ws) ?? 0;
+          if (now - lastAt < 700) return;
+          const text = msg.text.trim().slice(0, 300);
+          if (!text) return;
+          wsLastLiveChatAt.set(ws, now);
+          const acc = accountByCode.get(registeredCode);
+          const senderName =
+            (typeof msg.senderName === 'string' && msg.senderName.trim().slice(0, 64)) ||
+            acc?.name ||
+            registeredCode;
+          const chatMsg: ChannelLiveChatMsg = {
+            id: `lm-${now.toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+            senderCode: registeredCode,
+            senderName,
+            text,
+            createdAt: now,
+          };
+          live.messages.push(chatMsg);
+          if (live.messages.length > 60) {
+            live.messages.splice(0, live.messages.length - 60);
+          }
+          broadcastToLiveRoom(live, {
+            type: 'live:chat',
+            channelId,
+            message: chatMsg,
+          });
+        } else if (
+          msg.type === 'live:reaction' &&
+          registeredCode &&
+          typeof msg.channelId === 'string' &&
+          typeof msg.emoji === 'string' &&
+          ALLOWED_LIVE_EMOJIS.has(msg.emoji)
+        ) {
+          const channelId = msg.channelId.trim();
+          const live = activeChannelLives.get(channelId);
+          if (!live) return;
+          const isMember =
+            registeredCode === live.hostCode || live.viewers.has(registeredCode);
+          if (!isMember) return;
+          broadcastToLiveRoom(live, {
+            type: 'live:reaction',
+            channelId,
+            emoji: msg.emoji,
+            fromCode: registeredCode,
+          });
         }
       } catch {
         // Ignore malformed WS message
@@ -9879,6 +10262,29 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
         wsConnectionsByIp.delete(clientIp);
       } else {
         wsConnectionsByIp.set(clientIp, cur - 1);
+      }
+      // Clean up any active channel lives hosted or viewed by this socket
+      for (const [channelId, live] of Array.from(activeChannelLives.entries())) {
+        if (live.hostWs === ws) {
+          endChannelLive(channelId);
+          continue;
+        }
+        if (registeredCode) {
+          const viewer = live.viewers.get(registeredCode);
+          if (viewer && viewer.ws === ws) {
+            live.viewers.delete(registeredCode);
+            safeWsSend(live.hostWs, {
+              type: 'live:viewer_left',
+              channelId,
+              viewerCode: registeredCode,
+            });
+            broadcastToAllRegisteredSockets({
+              type: 'live:updated',
+              channelId,
+              live: toPublicChannelLive(live),
+            });
+          }
+        }
       }
       if (registeredCode) {
         const set = wsClientsByCode.get(registeredCode);

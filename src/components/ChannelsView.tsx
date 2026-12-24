@@ -49,6 +49,11 @@ import {
 } from '../utils/firebaseChannels';
 import { renderTextWithLinks } from '../utils/linkHelpers';
 import { VerifiedBadge } from './VerifiedBadge';
+import {
+  ChannelLivePanel,
+  type ChannelLiveSummary,
+  type ChannelLiveWsEvent,
+} from './ChannelLivePanel';
 
 interface ChannelsViewProps {
   myCode: string;
@@ -64,6 +69,10 @@ interface ChannelsViewProps {
   initialChannelInvite?: string | null;
   onConsumeChannelInvite?: () => void;
   onSendPostToContact: (text: string, contactId: string) => void;
+  wsConnected?: boolean;
+  getIceServers?: () => RTCIceServer[];
+  sendLiveWs?: (payload: Record<string, unknown>) => boolean;
+  subscribeLiveEvents?: (listener: (ev: ChannelLiveWsEvent) => void) => () => void;
   onNotice?: (message: string) => void;
 }
 
@@ -243,6 +252,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   initialChannelInvite = null,
   onConsumeChannelInvite,
   onSendPostToContact,
+  wsConnected = false,
+  getIceServers,
+  sendLiveWs,
+  subscribeLiveEvents,
   onNotice,
 }) => {
   const initialCache = useMemo(() => readCache(), []);
@@ -254,6 +267,12 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [mobileShowPane, setMobileShowPane] = useState(false);
+  const [activeLives, setActiveLives] = useState<Record<string, ChannelLiveSummary>>({});
+  const [liveSession, setLiveSession] = useState<{
+    mode: 'host' | 'viewer';
+    channelId: string;
+    channelName: string;
+  } | null>(null);
 
   // Create channel modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -318,6 +337,58 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       cancelled = true;
     };
   }, [showComposer, isOnline, cloudVideoStorageEnabled]);
+
+  useEffect(() => {
+    if (!isOnline) return;
+    let cancelled = false;
+    fetch('/api/channels/lives')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { lives?: ChannelLiveSummary[] } | null) => {
+        if (cancelled || !Array.isArray(data?.lives)) return;
+        const map: Record<string, ChannelLiveSummary> = {};
+        for (const l of data.lives) {
+          map[l.channelId] = l;
+        }
+        setActiveLives(map);
+      })
+      .catch(() => {
+        // ignore transient error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline, wsConnected]);
+
+  useEffect(() => {
+    if (!subscribeLiveEvents) return;
+    const unsub = subscribeLiveEvents((ev) => {
+      if (ev.type === 'live:list' && Array.isArray(ev.lives)) {
+        const map: Record<string, ChannelLiveSummary> = {};
+        for (const l of ev.lives) {
+          map[l.channelId] = l;
+        }
+        setActiveLives(map);
+      } else if (
+        (ev.type === 'live:updated' || ev.type === 'live:started') &&
+        ev.live
+      ) {
+        const next = ev.live;
+        setActiveLives((prev) => ({ ...prev, [next.channelId]: next }));
+      } else if (ev.type === 'live:ended' && ev.channelId) {
+        const endedId = ev.channelId;
+        setActiveLives((prev) => {
+          if (!prev[endedId]) return prev;
+          const copy = { ...prev };
+          delete copy[endedId];
+          return copy;
+        });
+      }
+    });
+    if (wsConnected && sendLiveWs) {
+      sendLiveWs({ type: 'live:list' });
+    }
+    return unsub;
+  }, [subscribeLiveEvents, wsConnected, sendLiveWs]);
 
   const legacyMigratedRef = useRef(false);
   const authUidKey = firebaseUser?.uid ?? '';
@@ -1246,10 +1317,17 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       {ch.subscriberCount > 1 ? 's' : ''}
                     </p>
                   </div>
-                  {(isMine || isSub) && (
-                    <span className="shrink-0 rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:text-teal-300">
-                      {isMine ? 'Créateur' : 'Abonné'}
+                  {activeLives[ch.id] ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                      <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
+                      <span>Direct</span>
                     </span>
+                  ) : (
+                    (isMine || isSub) && (
+                      <span className="shrink-0 rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:text-teal-300">
+                        {isMine ? 'Créateur' : 'Abonné'}
+                      </span>
+                    )
                   )}
                 </button>
               );
@@ -1327,17 +1405,40 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
               {selectedChannel ? (
                 <>
                   {isSelectedOwner ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowComposer((v) => !v);
-                        setComposerError('');
-                      }}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span>Publier</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={!isOnline}
+                        onClick={() => {
+                          if (!isOnline) {
+                            onNotice?.('Connexion internet requise pour lancer un direct.');
+                            return;
+                          }
+                          setShowComposer(false);
+                          setLiveSession({
+                            mode: 'host',
+                            channelId: selectedChannel.id,
+                            channelName: selectedChannel.name,
+                          });
+                        }}
+                        title="Lancer un direct caméra dans ce canal"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700 whitespace-nowrap disabled:opacity-50"
+                      >
+                        <Radio className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Direct</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowComposer((v) => !v);
+                          setComposerError('');
+                        }}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>Publier</span>
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
@@ -1549,6 +1650,119 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                 </span>
               </div>
             )}
+
+            {/* Active Live Panel (host or viewer) */}
+            {liveSession &&
+              getIceServers &&
+              sendLiveWs &&
+              subscribeLiveEvents &&
+              (selectedChannel?.id === liveSession.channelId ||
+                selectedChannelId === null) && (
+                <ChannelLivePanel
+                  key={`${liveSession.mode}-${liveSession.channelId}`}
+                  mode={liveSession.mode}
+                  channelId={liveSession.channelId}
+                  channelName={liveSession.channelName}
+                  myCode={myCode}
+                  myName={myName}
+                  initialLive={activeLives[liveSession.channelId] ?? null}
+                  wsConnected={wsConnected}
+                  getIceServers={getIceServers}
+                  sendLiveWs={sendLiveWs}
+                  subscribeLiveEvents={subscribeLiveEvents}
+                  onClose={() => setLiveSession(null)}
+                  onNotice={onNotice}
+                />
+              )}
+
+            {/* Live Banner inside selected channel or feed when a channel is broadcasting */}
+            {!liveSession &&
+              selectedChannel &&
+              activeLives[selectedChannel.id] && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-4 py-3">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                      <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
+                      <span>EN DIRECT</span>
+                      <span aria-hidden="true" className="text-rose-300 dark:text-rose-700">
+                        ·
+                      </span>
+                      <span className="tabular-nums font-medium">
+                        {activeLives[selectedChannel.id].viewerCount}/
+                        {activeLives[selectedChannel.id].maxViewers} spectateurs
+                      </span>
+                    </div>
+                    <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {activeLives[selectedChannel.id].title}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!isOnline}
+                    onClick={() =>
+                      setLiveSession({
+                        mode: isSelectedOwner ? 'host' : 'viewer',
+                        channelId: selectedChannel.id,
+                        channelName: selectedChannel.name,
+                      })
+                    }
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    <span>
+                      {isSelectedOwner ? 'Reprendre le direct' : 'Rejoindre'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+            {!liveSession &&
+              !selectedChannel &&
+              Object.values(activeLives).length > 0 && (
+                <div className="space-y-2">
+                  {Object.values(activeLives).map((live) => (
+                    <div
+                      key={live.channelId}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-4 py-3"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                          <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
+                          <span>EN DIRECT</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{live.channelName}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums font-medium">
+                            {live.viewerCount}/{live.maxViewers}
+                          </span>
+                        </div>
+                        <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          {live.title}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!isOnline}
+                        onClick={() => {
+                          openChannel(live.channelId);
+                          setLiveSession({
+                            mode:
+                              myUpper && live.hostCode.toUpperCase() === myUpper
+                                ? 'host'
+                                : 'viewer',
+                            channelId: live.channelId,
+                            channelName: live.channelName,
+                          });
+                        }}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Radio className="h-3.5 w-3.5" />
+                        <span>Regarder</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
             {/* Publish Composer (owner only) */}
             {selectedChannel && isSelectedOwner && showComposer && (

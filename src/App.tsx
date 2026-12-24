@@ -192,6 +192,7 @@ import { StatusBar } from './components/StatusBar';
 import { CreateStatusModal } from './components/CreateStatusModal';
 import { StatusViewerModal } from './components/StatusViewerModal';
 import { ChannelsView } from './components/ChannelsView';
+import type { ChannelLiveWsEvent } from './components/ChannelLivePanel';
 import { DirectoryView } from './components/DirectoryView';
 import { RencontreView } from './components/RencontreView';
 import { VerifiedBadge } from './components/VerifiedBadge';
@@ -698,6 +699,29 @@ export default function App() {
   const peerLinksRef = useRef<Record<string, PeerLink>>({});
   const broadcastRef = useRef<BroadcastChannel | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const liveEventListenersRef = useRef<Set<(ev: ChannelLiveWsEvent) => void>>(
+    new Set()
+  );
+  const sendLiveWs = useCallback((payload: Record<string, unknown>): boolean => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+  const subscribeLiveEvents = useCallback(
+    (listener: (ev: ChannelLiveWsEvent) => void) => {
+      liveEventListenersRef.current.add(listener);
+      return () => {
+        liveEventListenersRef.current.delete(listener);
+      };
+    },
+    []
+  );
+  const getLiveIceServers = useCallback(() => iceServersRef.current, []);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const prevThreadMetaRef = useRef<{
@@ -3226,6 +3250,15 @@ export default function App() {
             void handleIncomingAckRef.current(parsed.ack);
           } else if (parsed.type === 'call:signal' && parsed.signal) {
             void handleIncomingCallSignalRef.current(parsed.signal);
+          } else if (typeof parsed.type === 'string' && parsed.type.startsWith('live:')) {
+            const liveEv = parsed as unknown as ChannelLiveWsEvent;
+            for (const listener of liveEventListenersRef.current) {
+              try {
+                listener(liveEv);
+              } catch {
+                // ignore subscriber error
+              }
+            }
           } else if (parsed.type === 'call:history' && Array.isArray(parsed.calls)) {
             setCallLogs((prev) => {
               const merged = mergeCallLogLists(prev, parsed.calls as CallLogItem[]);
@@ -9905,6 +9938,10 @@ export default function App() {
               onSendPostToContact={(text, contactId) =>
                 void handleSendChannelPostToContact(text, contactId)
               }
+              wsConnected={wsConnected}
+              getIceServers={getLiveIceServers}
+              sendLiveWs={sendLiveWs}
+              subscribeLiveEvents={subscribeLiveEvents}
               onNotice={showNotice}
             />
           ) : activeTab === 'outbox' ? (

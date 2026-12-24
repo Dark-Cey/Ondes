@@ -161,6 +161,43 @@ function extractYouTubeIdClient(rawUrl: string): string | null {
   }
 }
 
+function isDirectVideoHttpsUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      (host === 'res.cloudinary.com' || host.endsWith('.cloudinary.com')) &&
+      parsed.pathname.includes('/video/upload/')
+    ) {
+      return true;
+    }
+    return /\.(mp4|webm|mov|m4v|ogv)(?:$)/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function buildCloudinaryDownloadUrl(url: string, baseSlug: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'res.cloudinary.com' && !host.endsWith('.cloudinary.com')) return null;
+    const marker = '/video/upload/';
+    const idx = parsed.pathname.indexOf(marker);
+    if (idx === -1) return null;
+    const safeSlug = baseSlug.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 40) || 'ondes-video';
+    const before = parsed.pathname.slice(0, idx + marker.length);
+    const after = parsed.pathname.slice(idx + marker.length);
+    if (after.startsWith('fl_attachment')) return parsed.toString();
+    parsed.pathname = `${before}fl_attachment:${safeSlug}/${after}`;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 function readCache(): { channels: ChannelItem[]; posts: ChannelPost[] } {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
@@ -228,7 +265,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
 
   // Composer inside selected channel (owner only)
   const [showComposer, setShowComposer] = useState(false);
-  const [composerMode, setComposerMode] = useState<ComposerMode>('video');
+  const [composerMode, setComposerMode] = useState<ComposerMode>('link');
+  const [cloudVideoStorageEnabled, setCloudVideoStorageEnabled] = useState<boolean | null>(
+    null
+  );
   const [captionInput, setCaptionInput] = useState('');
   const [linkInput, setLinkInput] = useState('');
   const [selectedVideoFile, setSelectedVideoFile] = useState<File | null>(null);
@@ -260,6 +300,24 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     setSelectedVideoPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [selectedVideoFile]);
+
+  useEffect(() => {
+    if (!showComposer || !isOnline || cloudVideoStorageEnabled !== null) return;
+    let cancelled = false;
+    fetch('/api/channels/media-config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { cloudStorageEnabled?: boolean } | null) => {
+        if (!cancelled && data && typeof data.cloudStorageEnabled === 'boolean') {
+          setCloudVideoStorageEnabled(data.cloudStorageEnabled);
+        }
+      })
+      .catch(() => {
+        // leave null silently
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showComposer, isOnline, cloudVideoStorageEnabled]);
 
   const legacyMigratedRef = useRef(false);
   const authUidKey = firebaseUser?.uid ?? '';
@@ -807,8 +865,18 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
             setComposerError('Lien HTTPS invalide.');
             return;
           }
-          mediaKind = 'link';
-          mediaUrl = validated;
+          if (isDirectVideoHttpsUrl(validated)) {
+            mediaKind = 'video';
+            mediaUrl = validated;
+            mediaMime = /\.webm(?:[?#]|$)/i.test(validated)
+              ? 'video/webm'
+              : /\.mov(?:[?#]|$)/i.test(validated)
+                ? 'video/quicktime'
+                : 'video/mp4';
+          } else {
+            mediaKind = 'link';
+            mediaUrl = validated;
+          }
         }
       }
 
@@ -964,15 +1032,22 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
 
     const safeLink = safeHttpsUrl(post.mediaUrl);
     if (!safeLink) return;
+    const baseSlug = fileName.replace(/\.[^.]+$/, '');
+    const cloudinaryDownload = buildCloudinaryDownloadUrl(safeLink, baseSlug);
     const a = document.createElement('a');
-    a.href = safeLink;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
+    a.href = cloudinaryDownload ?? safeLink;
+    if (!cloudinaryDownload) {
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    }
     a.download = fileName;
     a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
     a.remove();
+    if (cloudinaryDownload) {
+      onNotice?.('Téléchargement de la vidéo lancé…');
+    }
   };
 
   const isSelectedOwnerByUid = Boolean(
@@ -1497,8 +1572,8 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                 <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
                   {(
                     [
-                      { id: 'video', label: 'Vidéo', icon: Video },
                       { id: 'link', label: 'Lien / YT / TT', icon: Link2 },
+                      { id: 'video', label: 'Vidéo', icon: Video },
                       { id: 'text', label: 'Texte', icon: MessageSquareText },
                     ] as Array<{
                       id: ComposerMode;
@@ -1527,6 +1602,11 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
 
                 {composerMode === 'video' && (
                   <div className="space-y-2">
+                    {cloudVideoStorageEnabled === false && (
+                      <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                        Astuce gratuite : pour que vos vidéos restent toujours disponibles, publiez plutôt un lien YouTube (non répertorié) ou TikTok dans l’onglet « Lien / YT / TT ».
+                      </div>
+                    )}
                     <label className="flex min-h-[76px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-3 text-center hover:border-teal-500 transition-colors">
                       <Upload className="h-5 w-5 text-teal-700 dark:text-teal-400" />
                       <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
@@ -1563,13 +1643,18 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                 )}
 
                 {composerMode === 'link' && (
-                  <input
-                    type="url"
-                    value={linkInput}
-                    onChange={(e) => setLinkInput(e.target.value)}
-                    placeholder="Collez un lien YouTube, TikTok ou vidéo HTTPS…"
-                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 text-xs text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
-                  />
+                  <div className="space-y-1.5">
+                    <input
+                      type="url"
+                      value={linkInput}
+                      onChange={(e) => setLinkInput(e.target.value)}
+                      placeholder="Collez un lien YouTube, TikTok ou vidéo HTTPS (.mp4)…"
+                      className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 text-xs text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
+                    />
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Gratuit et permanent : YouTube (même en mode non répertorié), TikTok ou lien vidéo direct (.mp4).
+                    </p>
+                  </div>
                 )}
 
                 <textarea

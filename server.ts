@@ -8370,6 +8370,86 @@ async function startServer() {
     });
   });
 
+  interface CloudinaryConfig {
+    cloudName: string;
+    apiKey: string;
+    apiSecret: string;
+    folder: string;
+  }
+
+  const getCloudinaryConfig = (): CloudinaryConfig | null => {
+    const cloudName = String(process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+    const apiKey = String(process.env.CLOUDINARY_API_KEY || '').trim();
+    const apiSecret = String(process.env.CLOUDINARY_API_SECRET || '').trim();
+    const rawFolder = String(process.env.CLOUDINARY_FOLDER || 'ondes-channels').trim();
+    if (!cloudName || !apiKey || !apiSecret) return null;
+    if (!/^[a-zA-Z0-9_-]{2,64}$/.test(cloudName)) return null;
+    const folder = /^[a-zA-Z0-9_/-]{1,80}$/.test(rawFolder)
+      ? rawFolder.replace(/^\/+|\/+$/g, '') || 'ondes-channels'
+      : 'ondes-channels';
+    return { cloudName, apiKey, apiSecret, folder };
+  };
+
+  const isTrustedCloudinaryVideoUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      return host === 'res.cloudinary.com' || host.endsWith('.cloudinary.com');
+    } catch {
+      return false;
+    }
+  };
+
+  const uploadVideoFileToCloudinary = async (
+    filePath: string,
+    mimeType: string,
+    publicId: string,
+    cfg: CloudinaryConfig
+  ): Promise<{ secureUrl: string; bytes: number }> => {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const paramsToSign = `folder=${cfg.folder}&public_id=${publicId}&timestamp=${timestamp}`;
+    const signature = crypto
+      .createHash('sha1')
+      .update(`${paramsToSign}${cfg.apiSecret}`)
+      .digest('hex');
+
+    const fileBuffer = await fs.promises.readFile(filePath);
+    const safeExt = ALLOWED_VIDEO_MIMES[mimeType] ?? 'mp4';
+    const form = new FormData();
+    form.append('file', new Blob([fileBuffer], { type: mimeType }), `${publicId}.${safeExt}`);
+    form.append('api_key', cfg.apiKey);
+    form.append('timestamp', String(timestamp));
+    form.append('folder', cfg.folder);
+    form.append('public_id', publicId);
+    form.append('signature', signature);
+
+    const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/video/upload`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(90_000),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      secure_url?: string;
+      bytes?: number;
+      error?: { message?: string };
+    };
+    if (!response.ok || !data.secure_url || !isTrustedCloudinaryVideoUrl(data.secure_url)) {
+      throw new Error(data.error?.message || 'Cloudinary upload failed');
+    }
+    return {
+      secureUrl: data.secure_url,
+      bytes: typeof data.bytes === 'number' && data.bytes > 0 ? data.bytes : fileBuffer.length,
+    };
+  };
+
+  app.get('/api/channels/media-config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ cloudStorageEnabled: Boolean(getCloudinaryConfig()) });
+  });
+
   app.post('/api/channels/upload', (req, res) => {
     const ip = getClientIp(req);
     if (!checkBoundedRateLimit(apiRouteRateLimitMap, `channel-upload:${ip}`, 20, 60_000)) {
@@ -8440,6 +8520,7 @@ async function startServer() {
     const finalName = `${mediaId}.${ext}`;
     const tmpPath = path.join(CHANNEL_MEDIA_DIR, `.tmp-${finalName}`);
     const finalPath = path.join(CHANNEL_MEDIA_DIR, finalName);
+    const resolvedMime = EXT_TO_VIDEO_MIME[ext] ?? 'video/mp4';
 
     const out = fs.createWriteStream(tmpPath);
     let received = 0;
@@ -8497,8 +8578,32 @@ async function startServer() {
         fail(400, 'Le fichier vidéo est vide.');
         return;
       }
-      out.end(() => {
+      out.end(async () => {
         if (finished) return;
+        const cloudinaryCfg = getCloudinaryConfig();
+        if (cloudinaryCfg) {
+          try {
+            const uploaded = await uploadVideoFileToCloudinary(
+              tmpPath,
+              resolvedMime,
+              mediaId,
+              cloudinaryCfg
+            );
+            finished = true;
+            await fs.promises.unlink(tmpPath).catch(() => {});
+            res.status(201).json({
+              ok: true,
+              mediaUrl: uploaded.secureUrl,
+              mediaMime: resolvedMime,
+              mediaSize: uploaded.bytes,
+              persistent: true,
+            });
+          } catch {
+            fail(502, 'Problème avec la vidéo. Réessayez dans un instant.');
+          }
+          return;
+        }
+
         fs.rename(tmpPath, finalPath, (renameErr) => {
           if (renameErr) {
             fail(500, 'Impossible de finaliser la vidéo.');
@@ -8508,8 +8613,9 @@ async function startServer() {
           res.status(201).json({
             ok: true,
             mediaUrl: `${CHANNEL_MEDIA_PREFIX}${finalName}`,
-            mediaMime: EXT_TO_VIDEO_MIME[ext] ?? 'video/mp4',
+            mediaMime: resolvedMime,
             mediaSize: received,
+            persistent: false,
           });
         });
       });

@@ -664,26 +664,26 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
   const maxViewers = activeLive?.maxViewers ?? MAX_VIEWERS_DEFAULT;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-slate-950 text-white shadow-sm">
+    <div className="w-full max-w-full overflow-hidden rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-slate-950 text-white shadow-sm">
       {/* Top status bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
           <span
-            className={`inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide ${
+            className={`inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold tracking-wide whitespace-nowrap ${
               phase === 'live' ? 'text-rose-400' : 'text-slate-300'
             }`}
           >
             {phase === 'live' && (
-              <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
+              <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500 animate-pulse" />
             )}
-            <Radio className="h-3.5 w-3.5" />
+            <Radio className="h-3.5 w-3.5 shrink-0" />
             <span>
               {phase === 'live'
                 ? 'EN DIRECT'
                 : phase === 'ended'
                   ? 'TERMINÉ'
                   : mode === 'host'
-                    ? 'PRÉPARER UN DIRECT'
+                    ? 'DIRECT'
                     : 'CONNEXION…'}
             </span>
           </span>
@@ -692,7 +692,7 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
               <span className="text-white/30" aria-hidden="true">
                 ·
               </span>
-              <span className="font-mono text-xs tabular-nums text-white/80">
+              <span className="font-mono text-[11px] sm:text-xs tabular-nums text-white/80">
                 {formatElapsed(activeLive.startedAt, nowMs)}
               </span>
             </>
@@ -700,8 +700,8 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
           <span className="text-white/30" aria-hidden="true">
             ·
           </span>
-          <span className="inline-flex items-center gap-1 text-xs tabular-nums text-white/85">
-            <Users className="h-3.5 w-3.5" />
+          <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs tabular-nums text-white/85 whitespace-nowrap">
+            <Users className="h-3.5 w-3.5 shrink-0" />
             <span>
               {viewerCount}/{maxViewers}
             </span>
@@ -711,7 +711,7 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
         <button
           type="button"
           onClick={handleClose}
-          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-600 transition-colors"
+          className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-600 transition-colors whitespace-nowrap"
         >
           <X className="h-3.5 w-3.5" />
           <span>{mode === 'host' && phase === 'live' ? 'Terminer' : 'Quitter'}</span>
@@ -719,7 +719,7 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
       </div>
 
       {/* Video stage */}
-      <div className="relative aspect-[4/3] sm:aspect-video w-full bg-black overflow-hidden">
+      <div className="relative aspect-[4/3] sm:aspect-video max-h-[55dvh] w-full bg-black overflow-hidden">
         <video
           ref={videoRef}
           autoPlay
@@ -847,20 +847,20 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
 
       {/* Host setup bar */}
       {mode === 'host' && (phase === 'setup' || phase === 'connecting') && (
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 border-t border-white/10 p-3.5">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 border-t border-white/10 p-3">
           <input
             type="text"
             value={titleInput}
             onChange={(e) => setTitleInput(e.target.value)}
             maxLength={120}
             placeholder="Titre de votre direct…"
-            className="flex-1 min-h-[40px] rounded-xl border border-white/15 bg-white/10 px-3.5 text-xs text-white placeholder:text-white/50 focus:border-teal-400 focus:outline-none"
+            className="w-full min-w-0 flex-1 min-h-[40px] rounded-xl border border-white/15 bg-white/10 px-3.5 text-xs text-white placeholder:text-white/50 focus:border-teal-400 focus:outline-none"
           />
           <button
             type="button"
             disabled={phase === 'connecting' || startingCamera || !wsConnected}
             onClick={handleStartLive}
-            className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex min-h-[40px] w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50 whitespace-nowrap"
           >
             {phase === 'connecting' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -905,14 +905,14 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
             ))}
           </div>
 
-          <form onSubmit={handleSendChat} className="flex items-center gap-2">
+          <form onSubmit={handleSendChat} className="flex w-full items-center gap-2">
             <input
               type="text"
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               maxLength={300}
               placeholder="Écrire dans le chat du direct…"
-              className="flex-1 min-h-[38px] rounded-xl border border-white/15 bg-white/10 px-3 text-xs text-white placeholder:text-white/50 focus:border-teal-400 focus:outline-none"
+              className="w-full min-w-0 flex-1 min-h-[38px] rounded-xl border border-white/15 bg-white/10 px-3 text-xs text-white placeholder:text-white/50 focus:border-teal-400 focus:outline-none"
             />
             <button
               type="submit"

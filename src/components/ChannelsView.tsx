@@ -1138,12 +1138,12 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   );
 
   return (
-    <div className="flex flex-1 min-h-0 overflow-hidden bg-slate-50 dark:bg-slate-950">
+    <div className="flex flex-1 min-h-0 w-full max-w-full overflow-hidden bg-slate-50 dark:bg-slate-950">
       {/* Left pane: Channels directory & filters */}
       <aside
         className={`${
           mobileShowPane ? 'hidden lg:flex' : 'flex'
-        } w-full lg:w-[320px] xl:w-[350px] shrink-0 flex-col border-r border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900`}
+        } w-full min-w-0 lg:w-[320px] xl:w-[350px] shrink-0 flex-col overflow-x-hidden border-r border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900`}
       >
         <div className="shrink-0 border-b border-slate-100 dark:border-slate-800 px-4 py-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -1340,12 +1340,12 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       <section
         className={`${
           mobileShowPane ? 'flex' : 'hidden lg:flex'
-        } flex-1 min-w-0 flex-col bg-slate-50 dark:bg-slate-950`}
+        } flex-1 min-w-0 w-full max-w-full flex-col overflow-x-hidden bg-slate-50 dark:bg-slate-950`}
       >
         {/* Header */}
         <div className="shrink-0 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-6 py-3">
-          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="mx-auto flex max-w-3xl flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setMobileShowPane(false)}
@@ -1401,7 +1401,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap sm:justify-end">
               {selectedChannel ? (
                 <>
                   {isSelectedOwner ? (
@@ -1422,10 +1422,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                           });
                         }}
                         title="Lancer un direct caméra dans ce canal"
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700 whitespace-nowrap disabled:opacity-50"
+                        className="inline-flex min-h-[38px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700 whitespace-nowrap disabled:opacity-50"
                       >
                         <Radio className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Direct</span>
+                        <span>Direct</span>
                       </button>
                       <button
                         type="button"
@@ -1433,7 +1433,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                           setShowComposer((v) => !v);
                           setComposerError('');
                         }}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap"
+                        className="inline-flex min-h-[38px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap"
                       >
                         <Plus className="h-4 w-4" />
                         <span>Publier</span>
@@ -1444,7 +1444,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       type="button"
                       onClick={() => void handleToggleSubscribe(selectedChannel)}
                       disabled={!isOnline}
-                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-50 ${
+                      className={`inline-flex min-h-[38px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-50 ${
                         isSelectedSubscribed
                           ? 'border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-200'
                           : 'bg-teal-700 text-white hover:bg-teal-800'
@@ -1469,7 +1469,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                     onClick={() => setShowInvitePanel((v) => !v)}
                     aria-label="Inviter par lien"
                     title="Inviter sur ce canal par lien"
-                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                       showInvitePanel
                         ? 'border-teal-500 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-200'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-teal-500 hover:text-teal-700 dark:hover:text-teal-300'
@@ -1484,12 +1484,15 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       type="button"
                       disabled={!isOnline || certifyingChannelId === selectedChannel.id}
                       onClick={() => void handleToggleCertifyChannel(selectedChannel)}
+                      aria-label={
+                        selectedChannel.isCertified ? 'Chaîne certifiée' : 'Certifier la chaîne'
+                      }
                       title={
                         selectedChannel.isCertified
                           ? 'Retirer la certification de cette chaîne'
                           : 'Certifier cette chaîne (propriétaire uniquement)'
                       }
-                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-50 ${
+                      className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-50 ${
                         selectedChannel.isCertified
                           ? 'border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50'
                           : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-300'
@@ -1508,7 +1511,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       onClick={() => void handleDeleteChannel(selectedChannel)}
                       aria-label="Supprimer le canal"
                       title="Supprimer ce canal"
-                      className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                      className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -1521,11 +1524,11 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                     setCreateError('');
                     setShowCreateModal(true);
                   }}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap"
+                  className="inline-flex min-h-[38px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap"
                 >
                   <Plus className="h-4 w-4" />
                   <span className="hidden sm:inline">Créer un canal</span>
-                  <span className="sm:hidden">Créer</span>
+                  <span className="sm:hidden">Créer un canal</span>
                 </button>
               )}
             </div>
@@ -1540,14 +1543,14 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
           {selectedChannel && showInvitePanel && (
             <div className="mx-auto mt-3 max-w-3xl rounded-xl border border-teal-200 dark:border-teal-900 bg-teal-50/70 dark:bg-teal-950/35 p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-teal-900 dark:text-teal-200">
+                <p className="min-w-0 break-words text-xs font-semibold text-teal-900 dark:text-teal-200">
                   Lien d’invitation au canal « {selectedChannel.name} »
                 </p>
                 <button
                   type="button"
                   onClick={() => setShowInvitePanel(false)}
                   aria-label="Fermer"
-                  className="rounded-lg p-1 text-teal-700/70 hover:bg-teal-100 dark:text-teal-300/70 dark:hover:bg-teal-900/50"
+                  className="shrink-0 rounded-lg p-1 text-teal-700/70 hover:bg-teal-100 dark:text-teal-300/70 dark:hover:bg-teal-900/50"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1559,7 +1562,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                   readOnly
                   value={buildChannelInviteUrl(selectedChannel)}
                   onFocus={(e) => e.currentTarget.select()}
-                  className="flex-1 min-h-[38px] rounded-lg border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 px-3 text-xs text-slate-800 dark:text-slate-100 font-mono focus:outline-none"
+                  className="w-full min-w-0 flex-1 min-h-[38px] rounded-lg border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 px-3 text-xs text-slate-800 dark:text-slate-100 font-mono focus:outline-none"
                 />
                 <div className="flex gap-2 shrink-0">
                   <button
@@ -1679,10 +1682,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
             {!liveSession &&
               selectedChannel &&
               activeLives[selectedChannel.id] && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-4 py-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-3.5 sm:px-4 py-3">
                   <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
-                      <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500 animate-pulse" />
                       <span>EN DIRECT</span>
                       <span aria-hidden="true" className="text-rose-300 dark:text-rose-700">
                         ·
@@ -1706,7 +1709,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                         channelName: selectedChannel.name,
                       })
                     }
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 whitespace-nowrap"
+                    className="inline-flex min-h-[38px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 whitespace-nowrap"
                   >
                     <Radio className="h-3.5 w-3.5" />
                     <span>
@@ -1723,14 +1726,14 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                   {Object.values(activeLives).map((live) => (
                     <div
                       key={live.channelId}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-4 py-3"
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-3.5 sm:px-4 py-3"
                     >
                       <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
-                          <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500 animate-pulse" />
                           <span>EN DIRECT</span>
                           <span aria-hidden="true">·</span>
-                          <span className="truncate">{live.channelName}</span>
+                          <span className="truncate max-w-[160px] sm:max-w-none">{live.channelName}</span>
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums font-medium">
                             {live.viewerCount}/{live.maxViewers}
@@ -1754,7 +1757,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                             channelName: live.channelName,
                           });
                         }}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 whitespace-nowrap"
+                        className="inline-flex min-h-[38px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 whitespace-nowrap"
                       >
                         <Radio className="h-3.5 w-3.5" />
                         <span>Regarder</span>
@@ -1783,18 +1786,19 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
                   {(
                     [
-                      { id: 'link', label: 'Lien / YT / TT', icon: Link2 },
-                      { id: 'video', label: 'Vidéo', icon: Video },
-                      { id: 'text', label: 'Texte', icon: MessageSquareText },
+                      { id: 'link', label: 'Lien / YT / TT', shortLabel: 'Lien', icon: Link2 },
+                      { id: 'video', label: 'Vidéo', shortLabel: 'Vidéo', icon: Video },
+                      { id: 'text', label: 'Texte', shortLabel: 'Texte', icon: MessageSquareText },
                     ] as Array<{
                       id: ComposerMode;
                       label: string;
+                      shortLabel: string;
                       icon: React.ComponentType<{ className?: string }>;
                     }>
-                  ).map(({ id, label, icon: Icon }) => (
+                  ).map(({ id, label, shortLabel, icon: Icon }) => (
                     <button
                       key={id}
                       type="button"
@@ -1802,14 +1806,15 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                         setComposerMode(id);
                         setComposerError('');
                       }}
-                      className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors ${
+                      className={`inline-flex min-h-[36px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-lg px-1.5 sm:px-2 text-xs font-medium transition-colors ${
                         composerMode === id
                           ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-xs'
                           : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span className="truncate">{label}</span>
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="hidden sm:inline truncate">{label}</span>
+                      <span className="sm:hidden truncate">{shortLabel}</span>
                     </button>
                   ))}
                 </div>
@@ -2136,7 +2141,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       post.externalId &&
                       /^\d+$/.test(post.externalId) ? (
                       isOnline ? (
-                        <div className="flex justify-center bg-black py-2">
+                        <div className="flex justify-center bg-black px-2 py-2 overflow-hidden">
                           <iframe
                             src={`https://www.tiktok.com/player/v1/${encodeURIComponent(
                               post.externalId
@@ -2144,7 +2149,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                             title={post.caption || post.channelName}
                             allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture"
                             allowFullScreen
-                            className="h-[520px] w-full max-w-[320px] border-0 rounded-xl"
+                            className="h-[460px] sm:h-[520px] w-full max-w-[320px] border-0 rounded-xl"
                           />
                         </div>
                       ) : (

@@ -2185,7 +2185,14 @@ function buildStateSnapshot() {
       latestUrgentNotice && latestUrgentNotice.expiresAt > Date.now()
         ? latestUrgentNotice
         : null,
-    friendInvitations: Array.from(friendInvitationsStore.values()).slice(-1500),
+    friendInvitations: (() => {
+      const all = Array.from(friendInvitationsStore.values());
+      const pending = all.filter((inv) => inv.status === 'pending');
+      const resolved = all
+        .filter((inv) => inv.status !== 'pending')
+        .slice(-Math.max(0, 1500 - pending.length));
+      return [...resolved, ...pending];
+    })(),
     hydratedDirectory: Array.from(hydratedDirectoryByCode.values()).slice(-10000),
     callHistory: Array.from(callHistoryByCode.entries()).slice(-1000),
   });
@@ -8186,6 +8193,129 @@ async function startServer() {
     });
 
     res.json({ ok: true, invitation: enriched });
+  });
+
+  app.post('/api/rencontre/invitations/restore', (req, res) => {
+    const ipKey = getClientIp(req);
+    if (!checkAuthRateLimit(`inv-restore:${ipKey}`)) {
+      res.status(429).json({ error: 'Trop de requêtes. Patientez un instant.' });
+      return;
+    }
+
+    const body = req.body as {
+      callerCode?: string;
+      invitation?: Partial<ServerFriendInvitation>;
+    };
+    const callerCode =
+      typeof body?.callerCode === 'string'
+        ? body.callerCode.trim().toUpperCase()
+        : '';
+    const authCheck = verifyCallerForCode(req, callerCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+
+    const raw = body?.invitation;
+    const id = typeof raw?.id === 'string' ? raw.id.trim() : '';
+    const fromCode =
+      typeof raw?.fromCode === 'string' ? raw.fromCode.trim().toUpperCase() : '';
+    const toCode =
+      typeof raw?.toCode === 'string' ? raw.toCode.trim().toUpperCase() : '';
+    const fromName =
+      typeof raw?.fromName === 'string' ? raw.fromName.trim().slice(0, 48) : '';
+    const toName =
+      typeof raw?.toName === 'string' ? raw.toName.trim().slice(0, 48) : '';
+    const cleanNote =
+      typeof raw?.note === 'string'
+        ? raw.note.trim().replace(/\s+/g, ' ').slice(0, 160)
+        : '';
+
+    if (
+      !/^inv-[a-zA-Z0-9_-]{6,92}$/.test(id) ||
+      !/^OND-[A-Z0-9-]+$/.test(fromCode) ||
+      !/^OND-[A-Z0-9-]+$/.test(toCode) ||
+      fromCode === toCode ||
+      toCode === 'OND-GUIDE' ||
+      fromCode === 'OND-GUIDE' ||
+      !fromName ||
+      !toName
+    ) {
+      res.status(400).json({ error: 'Invitation invalide.' });
+      return;
+    }
+
+    if (callerCode !== fromCode && callerCode !== toCode) {
+      res.status(403).json({ error: 'Accès refusé pour cette invitation.' });
+      return;
+    }
+
+    if (friendInvitationsStore.has(id)) {
+      res.json({ ok: true, existed: true });
+      return;
+    }
+
+    const fromAccount = accountByCode.get(fromCode);
+    const toAccount = accountByCode.get(toCode);
+    const fromBlockedTo = Boolean(
+      fromAccount?.blockedCodes?.some((c) => c.toUpperCase() === toCode)
+    );
+    const toBlockedFrom = Boolean(
+      toAccount?.blockedCodes?.some((c) => c.toUpperCase() === fromCode)
+    );
+    if (fromBlockedTo || toBlockedFrom) {
+      res.status(403).json({ error: 'Invitation bloquée.' });
+      return;
+    }
+
+    const fromHasTo = Boolean(
+      fromAccount?.contacts.some((c) => !c.isGroup && c.code.toUpperCase() === toCode)
+    );
+    const toHasFrom = Boolean(
+      toAccount?.contacts.some((c) => !c.isGroup && c.code.toUpperCase() === fromCode)
+    );
+    if (fromHasTo && toHasFrom) {
+      res.json({ ok: true, alreadyContact: true });
+      return;
+    }
+
+    const duplicatePending = Array.from(friendInvitationsStore.values()).some(
+      (inv) =>
+        inv.status === 'pending' &&
+        inv.fromCode === fromCode &&
+        inv.toCode === toCode
+    );
+    if (duplicatePending) {
+      res.json({ ok: true, existed: true });
+      return;
+    }
+
+    const now = Date.now();
+    const createdAt =
+      typeof raw?.createdAt === 'number' && Number.isFinite(raw.createdAt) && raw.createdAt > 0
+        ? Math.min(now, Math.floor(raw.createdAt))
+        : now;
+    const updatedAt =
+      typeof raw?.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt >= createdAt
+        ? Math.min(now, Math.floor(raw.updatedAt))
+        : createdAt;
+
+    const restored: ServerFriendInvitation = {
+      id,
+      fromCode,
+      fromName: fromAccount?.name ?? fromName,
+      fromPremium: Boolean(raw?.fromPremium),
+      toCode,
+      toName: toAccount?.name ?? toName,
+      toPremium: Boolean(raw?.toPremium),
+      ...(cleanNote ? { note: cleanNote } : {}),
+      status: 'pending',
+      createdAt,
+      updatedAt,
+    };
+    friendInvitationsStore.set(restored.id, restored);
+    schedulePersist();
+    res.json({ ok: true, restored: true, invitation: enrichFriendInvitation(restored) });
   });
 
   app.post('/api/rencontre/invitations/:id/respond', async (req, res) => {

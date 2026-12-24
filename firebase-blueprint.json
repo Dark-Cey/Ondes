@@ -717,6 +717,96 @@
         "iterations",
         "updatedAt"
       ]
+    },
+    "FriendInvitation": {
+      "title": "FriendInvitation",
+      "description": "Invitation Ondes Rencontre persistée dans Firestore pour ne jamais disparaître après un redémarrage serveur (sans e-mail, téléphone ni clé privée).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identifiant unique de l'invitation.",
+          "minLength": 10,
+          "maxLength": 96,
+          "pattern": "^inv-[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUid": {
+          "type": "string",
+          "description": "UID Firebase Auth du client expéditeur.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromCode": {
+          "type": "string",
+          "description": "Code Ondes de l'expéditeur.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^OND-[A-Z0-9\\-]+$"
+        },
+        "fromName": {
+          "type": "string",
+          "description": "Nom public de l'expéditeur.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "fromPremium": {
+          "type": "boolean",
+          "description": "Badge certifié public de l'expéditeur."
+        },
+        "toCode": {
+          "type": "string",
+          "description": "Code Ondes du destinataire.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^OND-[A-Z0-9\\-]+$"
+        },
+        "toName": {
+          "type": "string",
+          "description": "Nom public du destinataire.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "toPremium": {
+          "type": "boolean",
+          "description": "Badge certifié public du destinataire."
+        },
+        "note": {
+          "type": "string",
+          "description": "Petit mot d'invitation optionnel.",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "description": "Statut actuel de l'invitation.",
+          "enum": ["pending", "accepted", "rejected", "cancelled"]
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "description": "Horodatage de création en millisecondes."
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Horodatage de mise à jour en millisecondes."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur Firestore."
+        }
+      },
+      "required": [
+        "id",
+        "fromUid",
+        "fromCode",
+        "fromName",
+        "toCode",
+        "toName",
+        "status",
+        "createdAtMs",
+        "updatedAtMs",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -771,6 +861,10 @@
     "/auth_vault/{vaultId}": {
       "schema": { "$ref": "#/entities/AuthVault" },
       "description": "Coffres chiffrés (sans PII ni mot de passe en clair) pour restaurer la connexion e-mail/téléphone après redéploiement."
+    },
+    "/friend_invitations/{invitationId}": {
+      "schema": { "$ref": "#/entities/FriendInvitation" },
+      "description": "Invitations Ondes Rencontre persistées dans Firestore."
     }
   }
 }

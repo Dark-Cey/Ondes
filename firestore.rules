@@ -949,5 +949,97 @@ service cloud.firestore {
         vaultId.matches('^[a-f0-9]{64}$') &&
         existing().uid == request.auth.uid;
     }
+
+    function isValidFriendInvitation(data, invitationId) {
+      return data.keys().hasAll([
+          'id',
+          'fromUid',
+          'fromCode',
+          'fromName',
+          'toCode',
+          'toName',
+          'status',
+          'createdAtMs',
+          'updatedAtMs',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'fromUid',
+          'fromCode',
+          'fromName',
+          'fromPremium',
+          'toCode',
+          'toName',
+          'toPremium',
+          'note',
+          'status',
+          'createdAtMs',
+          'updatedAtMs',
+          'updatedAt'
+        ]) &&
+        data.id is string && data.id == invitationId &&
+        data.id.size() >= 10 && data.id.size() <= 96 &&
+        data.id.matches('^inv-[a-zA-Z0-9_\\-]+$') &&
+        data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128 &&
+        data.fromUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.fromCode is string && data.fromCode.size() >= 4 && data.fromCode.size() <= 24 &&
+        data.fromCode.matches('^OND-[A-Z0-9\\-]+$') &&
+        data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 64 &&
+        (!('fromPremium' in data) || data.fromPremium is bool) &&
+        data.toCode is string && data.toCode.size() >= 4 && data.toCode.size() <= 24 &&
+        data.toCode.matches('^OND-[A-Z0-9\\-]+$') &&
+        data.fromCode != data.toCode &&
+        data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 64 &&
+        (!('toPremium' in data) || data.toPremium is bool) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 160)) &&
+        data.status in ['pending', 'accepted', 'rejected', 'cancelled'] &&
+        data.createdAtMs is int && data.createdAtMs >= 0 &&
+        data.updatedAtMs is int && data.updatedAtMs >= data.createdAtMs &&
+        data.updatedAt is timestamp;
+    }
+
+    match /friend_invitations/{invitationId} {
+      allow get: if isSignedIn() && isValidId(invitationId);
+      allow list: if isSignedIn() && (
+        resource.data.status == 'pending' ||
+        resource.data.fromUid == request.auth.uid ||
+        isOwnerAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(invitationId) &&
+        isValidFriendInvitation(incoming(), invitationId) &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(invitationId) &&
+        isValidFriendInvitation(incoming(), invitationId) &&
+        incoming().id == existing().id &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().fromCode == existing().fromCode &&
+        incoming().toCode == existing().toCode &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().updatedAt == request.time &&
+        existing().status == 'pending' &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'updatedAtMs',
+          'updatedAt'
+        ]) &&
+        (
+          (
+            incoming().status == 'cancelled' &&
+            (existing().fromUid == request.auth.uid || isOwnerAdmin())
+          ) ||
+          incoming().status in ['accepted', 'rejected']
+        );
+
+      allow delete: if isSignedIn() &&
+        isValidId(invitationId) &&
+        (existing().fromUid == request.auth.uid || isOwnerAdmin());
+    }
   }
 }

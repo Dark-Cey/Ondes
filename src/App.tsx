@@ -82,6 +82,12 @@ import {
   updateCloudPremiumStatus,
   type UrgentAnnouncementNotice,
 } from './utils/firebaseAccount';
+import {
+  fetchFriendInvitationsFromCloud,
+  markPairInvitationsAcceptedInCloud,
+  saveFriendInvitationToCloud,
+  updateFriendInvitationStatusInCloud,
+} from './utils/firebaseInvitations';
 import { AuthModal } from './components/AuthModal';
 import { ComposerToolsPopover } from './components/ComposerToolsPopover';
 import { EmojiPickerPopover } from './components/EmojiPickerPopover';
@@ -494,6 +500,7 @@ export default function App() {
   const [outgoingInvitations, setOutgoingInvitations] = useState<
     FriendInvitation[]
   >([]);
+  const restoredInviteIdsRef = useRef<Set<string>>(new Set());
   const [mobileView, setMobileView] = useState<'list' | 'thread'>('list');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -1248,21 +1255,114 @@ export default function App() {
     const code = profile?.code;
     const sk = profile?.syncKey;
     if (!isOnline || !code) return;
+    const upperCode = code.trim().toUpperCase();
     lastInvitePollAtRef.current = Date.now();
     try {
-      const res = await fetch(
-        `/api/rencontre/invitations?code=${encodeURIComponent(code)}`,
-        { cache: 'no-store', headers: buildApiHeaders(false, sk) }
+      const [serverOutcome, cloudOutcome, localContacts] = await Promise.all([
+        fetch(
+          `/api/rencontre/invitations?code=${encodeURIComponent(code)}`,
+          { cache: 'no-store', headers: buildApiHeaders(false, sk) }
+        )
+          .then(async (res) => {
+            if (!res.ok) return null;
+            const data = (await res.json()) as {
+              incoming?: FriendInvitation[];
+              outgoing?: FriendInvitation[];
+            };
+            return {
+              incoming: Array.isArray(data.incoming) ? data.incoming : [],
+              outgoing: Array.isArray(data.outgoing) ? data.outgoing : [],
+            };
+          })
+          .catch(() => null),
+        fetchFriendInvitationsFromCloud(upperCode).catch(() => null),
+        getAllContacts().catch(() => [] as Contact[]),
+      ]);
+
+      if (!serverOutcome && !cloudOutcome) return;
+
+      const existingDirectContactCodes = new Set(
+        localContacts
+          .filter((c) => !c.isGroup && c.code)
+          .map((c) => c.code.toUpperCase())
       );
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        incoming?: FriendInvitation[];
-        outgoing?: FriendInvitation[];
+
+      const serverIncoming = serverOutcome?.incoming ?? [];
+      const serverOutgoing = serverOutcome?.outgoing ?? [];
+      const cloudIncoming = cloudOutcome?.incoming ?? [];
+      const cloudOutgoing = cloudOutcome?.outgoing ?? [];
+
+      const serverIds = new Set<string>([
+        ...serverIncoming.map((i) => i.id),
+        ...serverOutgoing.map((i) => i.id),
+      ]);
+
+      const mergeList = (
+        primary: FriendInvitation[],
+        secondary: FriendInvitation[],
+        otherSide: 'fromCode' | 'toCode'
+      ): FriendInvitation[] => {
+        const byPair = new Map<string, FriendInvitation>();
+        for (const inv of [...primary, ...secondary]) {
+          if (!inv?.id || inv.status !== 'pending') continue;
+          const peer = inv[otherSide].toUpperCase();
+          if (existingDirectContactCodes.has(peer)) {
+            continue;
+          }
+          const pairKey = `${inv.fromCode.toUpperCase()}->${inv.toCode.toUpperCase()}`;
+          if (!byPair.has(pairKey)) {
+            byPair.set(pairKey, inv);
+          }
+        }
+        return Array.from(byPair.values()).sort(
+          (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+        );
       };
-      const nextIncoming = Array.isArray(data.incoming) ? data.incoming : [];
-      const nextOutgoing = Array.isArray(data.outgoing) ? data.outgoing : [];
+
+      const nextIncoming = mergeList(serverIncoming, cloudIncoming, 'fromCode');
+      const nextOutgoing = mergeList(serverOutgoing, cloudOutgoing, 'toCode');
+
       setIncomingInvitations(nextIncoming);
       setOutgoingInvitations(nextOutgoing);
+
+      // Sauvegarder en tâche de fond dans Firestore les invitations présentes uniquement sur le serveur
+      if (serverOutcome && cloudOutcome) {
+        const cloudIds = new Set<string>([
+          ...cloudIncoming.map((i) => i.id),
+          ...cloudOutgoing.map((i) => i.id),
+        ]);
+        for (const inv of [...serverIncoming, ...serverOutgoing]) {
+          const peer =
+            inv.fromCode.toUpperCase() === upperCode
+              ? inv.toCode.toUpperCase()
+              : inv.fromCode.toUpperCase();
+          if (
+            !cloudIds.has(inv.id) &&
+            !existingDirectContactCodes.has(peer) &&
+            inv.fromCode.toUpperCase() === upperCode
+          ) {
+            void saveFriendInvitationToCloud(inv);
+          }
+        }
+
+        // Restaurer silencieusement sur le serveur les invitations persistées dans Firestore après redémarrage
+        for (const inv of [...nextIncoming, ...nextOutgoing]) {
+          if (!serverIds.has(inv.id) && !restoredInviteIdsRef.current.has(inv.id)) {
+            restoredInviteIdsRef.current.add(inv.id);
+            void fetch('/api/rencontre/invitations/restore', {
+              method: 'POST',
+              headers: buildApiHeaders(true, sk),
+              body: JSON.stringify({
+                callerCode: upperCode,
+                invitation: inv,
+              }),
+            }).catch(() => {
+              restoredInviteIdsRef.current.delete(inv.id);
+            });
+          }
+        }
+      }
+
       for (const inv of nextIncoming) {
         notifyIncomingFriendInvitation(inv);
       }
@@ -8609,6 +8709,7 @@ export default function App() {
         alreadyContact?: boolean;
         alreadyPending?: boolean;
         reciprocalAccepted?: boolean;
+        invitation?: FriendInvitation;
         addedContact?: Contact;
       };
       if (!res.ok) {
@@ -8622,14 +8723,28 @@ export default function App() {
           statuses: [],
         });
         await reloadStore();
+        void markPairInvitationsAcceptedInCloud(profile.code, targetUser.code);
         showNotice(
           `${targetUser.name} vous avait déjà invité · Ajouté automatiquement à votre répertoire !`
         );
       } else if (data.alreadyContact) {
+        void markPairInvitationsAcceptedInCloud(profile.code, targetUser.code);
         showNotice(`${targetUser.name} est déjà dans votre répertoire.`);
       } else if (data.alreadyPending) {
+        if (data.invitation) {
+          void saveFriendInvitationToCloud(data.invitation);
+        }
         showNotice(`Invitation déjà en attente pour ${targetUser.name}.`);
       } else {
+        if (data.invitation) {
+          const createdInv = data.invitation;
+          setOutgoingInvitations((prev) =>
+            prev.some((i) => i.id === createdInv.id)
+              ? prev
+              : [createdInv, ...prev]
+          );
+          await saveFriendInvitationToCloud(createdInv);
+        }
         showNotice(`Invitation envoyée à ${targetUser.name} (${targetUser.code}).`);
       }
       await fetchRencontreInvitations();
@@ -8647,8 +8762,19 @@ export default function App() {
       showNotice('Connexion internet requise pour répondre à une invitation.');
       return;
     }
+    const cloudNextStatus =
+      action === 'accept'
+        ? 'accepted'
+        : action === 'reject'
+        ? 'rejected'
+        : 'cancelled';
+    const localInv =
+      incomingInvitations.find((i) => i.id === invitationId) ??
+      outgoingInvitations.find((i) => i.id === invitationId) ??
+      null;
+
     try {
-      const res = await fetch(
+      let res = await fetch(
         `/api/rencontre/invitations/${encodeURIComponent(invitationId)}/respond`,
         {
           method: 'POST',
@@ -8659,6 +8785,42 @@ export default function App() {
           }),
         }
       );
+
+      // Si le serveur a redémarré entre-temps et ne connaît plus l'invitation, on la restaure puis on réessaie
+      if (res.status === 404 && localInv && action === 'accept') {
+        const restoreRes = await fetch('/api/rencontre/invitations/restore', {
+          method: 'POST',
+          headers: buildApiHeaders(true, profile.syncKey),
+          body: JSON.stringify({
+            callerCode: profile.code,
+            invitation: localInv,
+          }),
+        });
+        if (restoreRes.ok) {
+          res = await fetch(
+            `/api/rencontre/invitations/${encodeURIComponent(invitationId)}/respond`,
+            {
+              method: 'POST',
+              headers: buildApiHeaders(true, profile.syncKey),
+              body: JSON.stringify({
+                responderCode: profile.code,
+                action,
+              }),
+            }
+          );
+        }
+      }
+
+      if (res.status === 404 && (action === 'cancel' || action === 'reject')) {
+        await updateFriendInvitationStatusInCloud(invitationId, cloudNextStatus);
+        setIncomingInvitations((prev) => prev.filter((i) => i.id !== invitationId));
+        setOutgoingInvitations((prev) => prev.filter((i) => i.id !== invitationId));
+        showNotice(
+          action === 'cancel' ? 'Invitation annulée.' : 'Invitation refusée.'
+        );
+        return;
+      }
+
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         addedContact?: Contact;
@@ -8667,6 +8829,10 @@ export default function App() {
         showNotice(data.error || 'Impossible de traiter cette invitation.');
         return;
       }
+      await updateFriendInvitationStatusInCloud(invitationId, cloudNextStatus);
+      setIncomingInvitations((prev) => prev.filter((i) => i.id !== invitationId));
+      setOutgoingInvitations((prev) => prev.filter((i) => i.id !== invitationId));
+
       if (action === 'accept' && data.addedContact) {
         await mergeSyncedAccountState({
           contacts: [data.addedContact],
@@ -8674,6 +8840,10 @@ export default function App() {
           statuses: [],
         });
         await reloadStore();
+        void markPairInvitationsAcceptedInCloud(
+          profile.code,
+          data.addedContact.code
+        );
         showNotice(
           `${data.addedContact.name} (${data.addedContact.code}) a été ajouté à votre répertoire !`
         );

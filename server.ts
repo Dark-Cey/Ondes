@@ -966,6 +966,45 @@ function normalizePhoneIdentifier(raw: string): string | null {
   return /^\+[1-9]\d{7,14}$/.test(stripped) ? stripped : null;
 }
 
+function getPhoneCredentialVariants(normalizedPhone: string): string[] {
+  const variants = new Set<string>([normalizedPhone]);
+  const dialCandidates = [
+    '+242',
+    '+243',
+    '+241',
+    '+237',
+    '+225',
+    '+221',
+    '+229',
+    '+228',
+    '+223',
+    '+226',
+    '+224',
+  ];
+  for (const dial of dialCandidates) {
+    if (normalizedPhone.startsWith(dial)) {
+      const rest = normalizedPhone.slice(dial.length);
+      if (rest.startsWith('0') && rest.length >= 8) {
+        variants.add(`${dial}${rest.slice(1)}`);
+      } else if (!rest.startsWith('0') && rest.length >= 7 && rest.length <= 10) {
+        variants.add(`${dial}0${rest}`);
+      }
+      break;
+    }
+  }
+  return Array.from(variants);
+}
+
+function findPhoneCredentialWithVariants(
+  normalizedPhone: string
+): ServerAuthCredential | undefined {
+  for (const variant of getPhoneCredentialVariants(normalizedPhone)) {
+    const found = authCredentialsByKey.get(`phone:${variant}`);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 const DISPOSABLE_EMAIL_DOMAINS = new Set([
   'mailinator.com',
   'yopmail.com',
@@ -2925,8 +2964,18 @@ async function startServer() {
     }
 
     const cred = authCredentialsByKey.get(`email:${email}`);
-    if (!cred || !verifyPasswordScrypt(password, cred.passwordSalt, cred.passwordHash)) {
-      res.status(401).json({ error: 'E-mail ou mot de passe incorrect.' });
+    if (!cred) {
+      res.status(404).json({
+        code: 'ACCOUNT_NOT_FOUND',
+        error: 'Aucun compte trouvé avec cette adresse e-mail.',
+      });
+      return;
+    }
+    if (!verifyPasswordScrypt(password, cred.passwordSalt, cred.passwordHash)) {
+      res.status(401).json({
+        code: 'WRONG_PASSWORD',
+        error: 'Mot de passe incorrect.',
+      });
       return;
     }
 
@@ -3124,10 +3173,18 @@ async function startServer() {
       return;
     }
 
-    const cred = authCredentialsByKey.get(`phone:${phone}`);
-    if (!cred || !verifyPasswordScrypt(password, cred.passwordSalt, cred.passwordHash)) {
+    const cred = findPhoneCredentialWithVariants(phone);
+    if (!cred) {
+      res.status(404).json({
+        code: 'ACCOUNT_NOT_FOUND',
+        error: 'Aucun compte trouvé avec ce numéro de téléphone.',
+      });
+      return;
+    }
+    if (!verifyPasswordScrypt(password, cred.passwordSalt, cred.passwordHash)) {
       res.status(401).json({
-        error: 'Numéro de téléphone ou mot de passe incorrect.',
+        code: 'WRONG_PASSWORD',
+        error: 'Mot de passe incorrect.',
       });
       return;
     }
@@ -3197,7 +3254,10 @@ async function startServer() {
       return;
     }
 
-    const cred = authCredentialsByKey.get(`${provider}:${normalizedIdentifier}`);
+    const cred =
+      provider === 'phone'
+        ? findPhoneCredentialWithVariants(normalizedIdentifier)
+        : authCredentialsByKey.get(`${provider}:${normalizedIdentifier}`);
     const account = accountByCode.get(ondesCode);
     if (
       !cred ||
@@ -3218,6 +3278,142 @@ async function startServer() {
     cred.updatedAt = Date.now();
     persistStateNow();
 
+    res.json(buildAuthResponseForCredential(cred));
+  });
+
+  app.post('/api/auth/restore-credential', (req, res) => {
+    const ipKey = getClientIp(req);
+    if (!checkAuthRateLimit(`auth-restore:${ipKey}`)) {
+      res.status(429).json({
+        error: 'Trop de tentatives. Patientez quelques instants avant de réessayer.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      provider?: 'email' | 'phone';
+      identifier?: string;
+      password?: string;
+      authUid?: string;
+      ondesCode?: string;
+      displayName?: string;
+      syncKey?: string;
+    };
+
+    const provider =
+      body?.provider === 'email' || body?.provider === 'phone'
+        ? body.provider
+        : null;
+    const rawIdentifier =
+      typeof body?.identifier === 'string' ? body.identifier : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    const ondesCode =
+      typeof body?.ondesCode === 'string'
+        ? body.ondesCode.trim().toUpperCase()
+        : '';
+    const displayName =
+      typeof body?.displayName === 'string'
+        ? body.displayName.trim().slice(0, 48)
+        : '';
+    const syncKey =
+      typeof body?.syncKey === 'string' ? body.syncKey.trim() : '';
+    const rawAuthUid =
+      typeof body?.authUid === 'string' ? body.authUid.trim() : '';
+
+    if (!provider || !rawIdentifier || !password || !ondesCode || !syncKey) {
+      res.status(400).json({ error: 'Données de restauration incomplètes.' });
+      return;
+    }
+
+    const normalizedIdentifier =
+      provider === 'phone'
+        ? normalizePhoneIdentifier(rawIdentifier)
+        : normalizeEmailIdentifier(rawIdentifier);
+    if (!normalizedIdentifier) {
+      res.status(400).json({
+        error:
+          provider === 'phone'
+            ? 'Numéro de téléphone invalide.'
+            : 'Adresse e-mail invalide.',
+      });
+      return;
+    }
+    if (!checkAuthIdentifierRateLimit(`auth-restore-id:${provider}:${normalizedIdentifier}`)) {
+      res.status(429).json({
+        error: 'Trop de tentatives pour cet identifiant. Patientez une minute.',
+      });
+      return;
+    }
+    if (password.length < 6 || password.length > 128) {
+      res.status(400).json({
+        error: 'Le mot de passe doit contenir entre 6 et 128 caractères.',
+      });
+      return;
+    }
+    if (!isValidOndesAccountCode(ondesCode) || syncKey.length < 6) {
+      res.status(400).json({ error: 'Identifiant Ondes ou clé de synchronisation invalide.' });
+      return;
+    }
+
+    const existingCred =
+      provider === 'phone'
+        ? findPhoneCredentialWithVariants(normalizedIdentifier)
+        : authCredentialsByKey.get(`email:${normalizedIdentifier}`);
+    if (existingCred) {
+      res.status(409).json({
+        error: 'Ce compte est déjà enregistré sur le serveur. Connectez-vous normalement.',
+      });
+      return;
+    }
+
+    const existingAccount = accountByCode.get(ondesCode);
+    if (existingAccount && !syncKeyMatches(existingAccount.syncKey, syncKey)) {
+      res.status(403).json({
+        error: 'Restauration refusée : clé de synchronisation incorrecte.',
+      });
+      return;
+    }
+
+    const safeName =
+      displayName.length >= 2 ? displayName : `Ondes-${ondesCode.slice(4)}`;
+    const claimed = existingAccount
+      ? ({ ok: true as const, account: existingAccount })
+      : claimOrValidateAccount(ondesCode, safeName, syncKey, undefined, {
+          allowDuplicateName: true,
+        });
+    if (!claimed.ok) {
+      res.status(claimed.status).json({ error: claimed.error });
+      return;
+    }
+
+    const now = Date.now();
+    const safeAuthUid =
+      /^ondes-(email|phone)-[a-zA-Z0-9_-]{8,64}$/.test(rawAuthUid)
+        ? rawAuthUid
+        : `ondes-${provider}-${crypto.randomUUID()}`;
+    const { salt, hash } = hashPasswordScrypt(password);
+
+    const account = claimed.account;
+    account.authProvider = provider;
+    account.authUid = safeAuthUid;
+    if (provider === 'email') {
+      account.authEmail = normalizedIdentifier;
+    }
+    account.createdAt = account.createdAt ?? now;
+    account.updatedAt = now;
+
+    const cred: ServerAuthCredential = {
+      authUid: safeAuthUid,
+      provider,
+      identifier: normalizedIdentifier,
+      passwordSalt: salt,
+      passwordHash: hash,
+      ondesCode: account.code,
+      createdAt: now,
+      updatedAt: now,
+    };
+    authCredentialsByKey.set(`${provider}:${normalizedIdentifier}`, cred);
+    persistStateNow();
     res.json(buildAuthResponseForCredential(cred));
   });
 

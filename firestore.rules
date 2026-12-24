@@ -889,5 +889,65 @@ service cloud.firestore {
           )
         );
     }
+
+    function isValidAuthVault(data, vaultId) {
+      return data.keys().hasAll([
+          'uid',
+          'vaultId',
+          'kdfSalt',
+          'iv',
+          'ciphertext',
+          'iterations',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'vaultId',
+          'kdfSalt',
+          'iv',
+          'ciphertext',
+          'iterations',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == request.auth.uid &&
+        data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.vaultId is string && data.vaultId == vaultId &&
+        data.vaultId.size() == 64 &&
+        data.vaultId.matches('^[a-f0-9]{64}$') &&
+        data.kdfSalt is string && data.kdfSalt.size() >= 16 && data.kdfSalt.size() <= 64 &&
+        data.iv is string && data.iv.size() >= 12 && data.iv.size() <= 32 &&
+        data.ciphertext is string && data.ciphertext.size() >= 32 && data.ciphertext.size() <= 2048 &&
+        data.iterations is int && data.iterations >= 100000 && data.iterations <= 500000 &&
+        data.updatedAt is timestamp;
+    }
+
+    match /auth_vault/{vaultId} {
+      allow get: if isSignedIn() && vaultId.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        vaultId.matches('^[a-f0-9]{64}$') &&
+        isValidAuthVault(incoming(), vaultId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        vaultId.matches('^[a-f0-9]{64}$') &&
+        isValidAuthVault(incoming(), vaultId) &&
+        incoming().uid == existing().uid &&
+        incoming().vaultId == existing().vaultId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'kdfSalt',
+          'iv',
+          'ciphertext',
+          'iterations',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() &&
+        vaultId.matches('^[a-f0-9]{64}$') &&
+        existing().uid == request.auth.uid;
+    }
   }
 }

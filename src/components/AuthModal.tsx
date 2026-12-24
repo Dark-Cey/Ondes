@@ -21,6 +21,10 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import type { OndesAuthUserPayload } from '../types/messaging';
 import { APP_LANGUAGES, useI18n } from '../utils/i18n';
 import { PWAInstallButton } from './PWAInstallButton';
+import {
+  saveAuthVaultEntry,
+  tryUnlockAuthVaultEntry,
+} from '../utils/firebaseAuthVault';
 
 interface AuthModalProps {
   isOnline: boolean;
@@ -474,17 +478,99 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
       const data = await readJsonSafe<{
         ok?: boolean;
+        code?: string;
         error?: string;
         user?: OndesAuthUserPayload;
       }>(resp);
 
       if (!resp.ok || !data?.ok || !data?.user) {
-        if (resp.status === 401 && emailMode === 'signin') {
+        if (
+          emailMode === 'signin' &&
+          (resp.status === 404 || data?.code === 'ACCOUNT_NOT_FOUND')
+        ) {
+          const unlocked = await tryUnlockAuthVaultEntry(
+            'email',
+            trimmedEmail,
+            password
+          );
+          if (unlocked.status === 'unlocked') {
+            const restoreResp = await fetch('/api/auth/restore-credential', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                provider: 'email',
+                identifier: trimmedEmail,
+                password,
+                authUid: unlocked.payload.authUid,
+                ondesCode: unlocked.payload.ondesCode,
+                displayName: unlocked.payload.displayName,
+                syncKey: unlocked.payload.syncKey,
+              }),
+            });
+            const restoreData = await readJsonSafe<{
+              ok?: boolean;
+              error?: string;
+              user?: OndesAuthUserPayload;
+            }>(restoreResp);
+            if (restoreResp.ok && restoreData?.ok && restoreData?.user) {
+              await saveAuthVaultEntry(
+                'email',
+                trimmedEmail,
+                password,
+                {
+                  authUid: restoreData.user.authUid,
+                  ondesCode: restoreData.user.ondesCode,
+                  displayName: restoreData.user.displayName,
+                  syncKey: restoreData.user.syncKey,
+                },
+                { forceUpdate: false }
+              );
+              await onOndesAuth(restoreData.user, { isNewSignup: false });
+              return;
+            }
+            setErrorMsg(
+              restoreData?.error ??
+                'Impossible de restaurer la session pour le moment. Réessayez.'
+            );
+            setErrorHintAction(null);
+            return;
+          }
+          if (unlocked.status === 'wrong_password') {
+            setErrorMsg(
+              'Mot de passe incorrect pour ce compte. Vérifiez la saisie avec l’icône œil ou utilisez « Mot de passe oublié ? ».'
+            );
+            setErrorHintAction(null);
+            return;
+          }
           setErrorMsg(
-            data?.error ??
-              'E-mail ou mot de passe incorrect. Si c’est votre première fois, créez un compte.'
+            'Aucun compte trouvé avec cette adresse e-mail. Si vous utilisiez Google, cliquez sur « Continuer avec Google ». Sinon, créez votre compte.'
           );
           setErrorHintAction('switch_email_signup');
+        } else if (resp.status === 401 && emailMode === 'signin') {
+          if (data?.code === 'WRONG_PASSWORD') {
+            setErrorMsg(
+              'Mot de passe incorrect. Vérifiez la saisie avec l’icône œil ou utilisez « Mot de passe oublié ? ».'
+            );
+            setErrorHintAction(null);
+          } else {
+            const unlocked = await tryUnlockAuthVaultEntry(
+              'email',
+              trimmedEmail,
+              password
+            );
+            if (unlocked.status === 'wrong_password') {
+              setErrorMsg(
+                'Mot de passe incorrect pour ce compte. Vérifiez la saisie avec l’icône œil.'
+              );
+              setErrorHintAction(null);
+            } else {
+              setErrorMsg(
+                data?.error ??
+                  'E-mail ou mot de passe incorrect. Si c’est votre première fois, créez un compte.'
+              );
+              setErrorHintAction('switch_email_signup');
+            }
+          }
         } else if (resp.status === 409 && emailMode === 'signup') {
           setErrorMsg(
             data?.error ?? 'Un compte existe déjà avec cette adresse e-mail.'
@@ -500,6 +586,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
+      await saveAuthVaultEntry(
+        'email',
+        trimmedEmail,
+        password,
+        {
+          authUid: data.user.authUid,
+          ondesCode: data.user.ondesCode,
+          displayName: data.user.displayName,
+          syncKey: data.user.syncKey,
+        },
+        { forceUpdate: emailMode === 'signup' }
+      );
       await onOndesAuth(data.user, { isNewSignup: emailMode === 'signup' });
     } catch {
       setErrorMsg('Connexion réseau impossible. Vérifiez votre accès internet.');
@@ -569,6 +667,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         );
         return;
       }
+      await saveAuthVaultEntry(
+        method,
+        identifier,
+        resetNewPassword,
+        {
+          authUid: data.user.authUid,
+          ondesCode: data.user.ondesCode,
+          displayName: data.user.displayName,
+          syncKey: data.user.syncKey,
+        },
+        { forceUpdate: true }
+      );
       setResetOpen(false);
       setResetNewPassword('');
       await onOndesAuth(data.user, { isNewSignup: false });
@@ -633,17 +743,99 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
       const data = await readJsonSafe<{
         ok?: boolean;
+        code?: string;
         error?: string;
         user?: OndesAuthUserPayload;
       }>(resp);
 
       if (!resp.ok || !data?.ok || !data?.user) {
-        if (resp.status === 401 && phoneMode === 'signin') {
+        if (
+          phoneMode === 'signin' &&
+          (resp.status === 404 || data?.code === 'ACCOUNT_NOT_FOUND')
+        ) {
+          const unlocked = await tryUnlockAuthVaultEntry(
+            'phone',
+            parsedPhone.e164,
+            phonePassword
+          );
+          if (unlocked.status === 'unlocked') {
+            const restoreResp = await fetch('/api/auth/restore-credential', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                provider: 'phone',
+                identifier: parsedPhone.e164,
+                password: phonePassword,
+                authUid: unlocked.payload.authUid,
+                ondesCode: unlocked.payload.ondesCode,
+                displayName: unlocked.payload.displayName,
+                syncKey: unlocked.payload.syncKey,
+              }),
+            });
+            const restoreData = await readJsonSafe<{
+              ok?: boolean;
+              error?: string;
+              user?: OndesAuthUserPayload;
+            }>(restoreResp);
+            if (restoreResp.ok && restoreData?.ok && restoreData?.user) {
+              await saveAuthVaultEntry(
+                'phone',
+                parsedPhone.e164,
+                phonePassword,
+                {
+                  authUid: restoreData.user.authUid,
+                  ondesCode: restoreData.user.ondesCode,
+                  displayName: restoreData.user.displayName,
+                  syncKey: restoreData.user.syncKey,
+                },
+                { forceUpdate: false }
+              );
+              await onOndesAuth(restoreData.user, { isNewSignup: false });
+              return;
+            }
+            setErrorMsg(
+              restoreData?.error ??
+                'Impossible de restaurer la session pour le moment. Réessayez.'
+            );
+            setErrorHintAction(null);
+            return;
+          }
+          if (unlocked.status === 'wrong_password') {
+            setErrorMsg(
+              'Mot de passe incorrect pour ce compte. Vérifiez la saisie avec l’icône œil ou utilisez « Mot de passe oublié ? ».'
+            );
+            setErrorHintAction(null);
+            return;
+          }
           setErrorMsg(
-            data?.error ??
-              'Numéro ou mot de passe incorrect. Si c’est votre première fois, créez un compte.'
+            'Aucun compte trouvé avec ce numéro de téléphone. Vérifiez l’indicatif pays ou créez votre compte.'
           );
           setErrorHintAction('switch_phone_signup');
+        } else if (resp.status === 401 && phoneMode === 'signin') {
+          if (data?.code === 'WRONG_PASSWORD') {
+            setErrorMsg(
+              'Mot de passe incorrect. Vérifiez la saisie avec l’icône œil ou utilisez « Mot de passe oublié ? ».'
+            );
+            setErrorHintAction(null);
+          } else {
+            const unlocked = await tryUnlockAuthVaultEntry(
+              'phone',
+              parsedPhone.e164,
+              phonePassword
+            );
+            if (unlocked.status === 'wrong_password') {
+              setErrorMsg(
+                'Mot de passe incorrect pour ce compte. Vérifiez la saisie avec l’icône œil.'
+              );
+              setErrorHintAction(null);
+            } else {
+              setErrorMsg(
+                data?.error ??
+                  'Numéro ou mot de passe incorrect. Si c’est votre première fois, créez un compte.'
+              );
+              setErrorHintAction('switch_phone_signup');
+            }
+          }
         } else if (resp.status === 409 && phoneMode === 'signup') {
           setErrorMsg(
             data?.error ?? 'Un compte existe déjà avec ce numéro de téléphone.'
@@ -659,6 +851,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
+      await saveAuthVaultEntry(
+        'phone',
+        parsedPhone.e164,
+        phonePassword,
+        {
+          authUid: data.user.authUid,
+          ondesCode: data.user.ondesCode,
+          displayName: data.user.displayName,
+          syncKey: data.user.syncKey,
+        },
+        { forceUpdate: phoneMode === 'signup' }
+      );
       await onOndesAuth(data.user, { isNewSignup: phoneMode === 'signup' });
     } catch {
       setErrorMsg('Connexion réseau impossible. Vérifiez votre accès internet.');
@@ -901,6 +1105,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   clearFeedback();
                 }}
                 autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 placeholder="Adresse e-mail du compte"
                 className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
               />
@@ -1037,6 +1244,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               }}
               disabled={emailMode === 'signup' && emailCodeSent}
               autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               placeholder="exemple@mail.com"
               className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white dark:focus:bg-slate-900 focus:outline-none disabled:opacity-65"
             />

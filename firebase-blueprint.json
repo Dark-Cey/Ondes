@@ -660,6 +660,63 @@
         "createdAtMs",
         "updatedAt"
       ]
+    },
+    "AuthVault": {
+      "title": "AuthVault",
+      "description": "Coffre chiffré côté client (AES-256-GCM + PBKDF2-SHA256) permettant de restaurer un compte Ondes e-mail/téléphone après redémarrage serveur, sans aucune donnée personnelle ni mot de passe en clair.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID Firebase Auth du client ayant créé le coffre.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vaultId": {
+          "type": "string",
+          "description": "Empreinte SHA-256 (64 hex) de l'identifiant normalisé (fournisseur + e-mail/téléphone).",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "kdfSalt": {
+          "type": "string",
+          "description": "Sel aléatoire Base64url utilisé pour PBKDF2-SHA256.",
+          "minLength": 16,
+          "maxLength": 64
+        },
+        "iv": {
+          "type": "string",
+          "description": "Vecteur d'initialisation Base64url pour AES-256-GCM.",
+          "minLength": 12,
+          "maxLength": 32
+        },
+        "ciphertext": {
+          "type": "string",
+          "description": "Charge chiffrée Base64url contenant le lien du compte Ondes.",
+          "minLength": 32,
+          "maxLength": 2048
+        },
+        "iterations": {
+          "type": "integer",
+          "description": "Nombre d'itérations PBKDF2 (100000 à 500000)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Horodatage serveur de dernière mise à jour."
+        }
+      },
+      "required": [
+        "uid",
+        "vaultId",
+        "kdfSalt",
+        "iv",
+        "ciphertext",
+        "iterations",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -710,6 +767,10 @@
     "/channel_posts/{postId}": {
       "schema": { "$ref": "#/entities/ChannelPost" },
       "description": "Publications et vidéos des canaux Ondes."
+    },
+    "/auth_vault/{vaultId}": {
+      "schema": { "$ref": "#/entities/AuthVault" },
+      "description": "Coffres chiffrés (sans PII ni mot de passe en clair) pour restaurer la connexion e-mail/téléphone après redéploiement."
     }
   }
 }

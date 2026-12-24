@@ -462,6 +462,8 @@ const SIGNUP_OTP_TTL_MS = 10 * 60 * 1000;
 const SIGNUP_OTP_RESEND_COOLDOWN_MS = 45 * 1000;
 const SIGNUP_OTP_MAX_ATTEMPTS = 5;
 const pushSubscriptionsByCode = new Map<string, PushSubscriptionRecord[]>();
+const channelAdminsStore = new Map<string, Set<string>>();
+const channelSubscriberCodesStore = new Map<string, Set<string>>();
 const revokedAuthTokens = new Set<string>();
 const authRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const certRateLimitMap = new Map<string, { count: number; resetAt: number }>();
@@ -1719,6 +1721,7 @@ async function sendWebPushToCode(
       | 'friend_accept'
       | 'call'
       | 'group_call'
+      | 'live'
       | 'certification'
       | 'test'
       | 'urgent';
@@ -1735,7 +1738,8 @@ async function sendWebPushToCode(
   const urgency =
     payload.type === 'urgent' ||
     payload.type === 'call' ||
-    payload.type === 'group_call'
+    payload.type === 'group_call' ||
+    payload.type === 'live'
       ? 'high'
       : 'normal';
 
@@ -1934,6 +1938,8 @@ function loadStateFromDisk() {
       friendInvitations?: ServerFriendInvitation[];
       hydratedDirectory?: HydratedDirectoryEntry[];
       callHistory?: Array<[string, ServerCallLogItem[]]>;
+      channelAdmins?: Array<[string, string[]]>;
+      channelSubscriberCodes?: Array<[string, string[]]>;
     };
     if (Array.isArray(parsed.relay)) {
       for (const [k, v] of parsed.relay) {
@@ -1990,6 +1996,32 @@ function loadStateFromDisk() {
       for (const cred of parsed.authCredentials) {
         if (cred?.provider && cred?.identifier) {
           authCredentialsByKey.set(`${cred.provider}:${cred.identifier}`, cred);
+        }
+      }
+    }
+    if (Array.isArray(parsed.channelAdmins)) {
+      for (const [cid, list] of parsed.channelAdmins) {
+        if (typeof cid === 'string' && Array.isArray(list)) {
+          const valid = new Set(
+            list
+              .filter((v): v is string => typeof v === 'string' && /^OND-[A-Z0-9-]+$/i.test(v))
+              .map((v) => v.toUpperCase())
+              .slice(0, 20)
+          );
+          if (valid.size > 0) channelAdminsStore.set(cid, valid);
+        }
+      }
+    }
+    if (Array.isArray(parsed.channelSubscriberCodes)) {
+      for (const [cid, list] of parsed.channelSubscriberCodes) {
+        if (typeof cid === 'string' && Array.isArray(list)) {
+          const valid = new Set(
+            list
+              .filter((v): v is string => typeof v === 'string' && /^OND-[A-Z0-9-]+$/i.test(v))
+              .map((v) => v.toUpperCase())
+              .slice(0, 2000)
+          );
+          if (valid.size > 0) channelSubscriberCodesStore.set(cid, valid);
         }
       }
     }
@@ -2073,6 +2105,11 @@ function buildStateSnapshot() {
     groups: Array.from(groupsStore.values()).slice(-200),
     authCredentials: Array.from(authCredentialsByKey.values()),
     pushSubscriptions: Array.from(pushSubscriptionsByCode.entries()),
+    channelAdmins: Array.from(channelAdminsStore.entries()).map(([k, v]) => [k, Array.from(v)]),
+    channelSubscriberCodes: Array.from(channelSubscriberCodesStore.entries()).map(([k, v]) => [
+      k,
+      Array.from(v).slice(-2000),
+    ]),
     urgentNotice:
       latestUrgentNotice && latestUrgentNotice.expiresAt > Date.now()
         ? latestUrgentNotice
@@ -8480,8 +8517,9 @@ async function startServer() {
       return;
     }
     const channel = channelsStore.get(channelId);
-    if (channel && channel.ownerCode.toUpperCase() !== ownerCode) {
-      res.status(403).json({ error: 'Seul le créateur du canal peut publier ici.' });
+    const isNamedAdmin = Boolean(channelAdminsStore.get(channelId)?.has(ownerCode));
+    if (channel && channel.ownerCode.toUpperCase() !== ownerCode && !isNamedAdmin) {
+      res.status(403).json({ error: 'Seuls le créateur et les admins peuvent publier ici.' });
       return;
     }
 
@@ -9722,6 +9760,104 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
     broadcastToAllRegisteredSockets({ type: 'live:ended', channelId });
   };
 
+  app.post('/api/channels/subscriptions/sync', (req, res) => {
+    const body = req.body as { code?: string; channelIds?: string[] } | undefined;
+    const callerCode = String(body?.code || req.headers['x-ondes-code'] || '')
+      .trim()
+      .toUpperCase();
+    const authCheck = verifyCallerForCode(req, callerCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    const rawIds = Array.isArray(body?.channelIds) ? body!.channelIds : [];
+    let changed = false;
+    for (const rawId of rawIds.slice(0, 200)) {
+      if (typeof rawId !== 'string') continue;
+      const cid = rawId.trim();
+      if (!/^ch-[a-zA-Z0-9_-]{3,60}$/.test(cid)) continue;
+      let set = channelSubscriberCodesStore.get(cid);
+      if (!set) {
+        set = new Set();
+        channelSubscriberCodesStore.set(cid, set);
+      }
+      if (!set.has(callerCode) && set.size < 2000) {
+        set.add(callerCode);
+        changed = true;
+      }
+    }
+    if (changed) schedulePersist();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/channels/:channelId/subscription', (req, res) => {
+    const channelId = String(req.params.channelId || '').trim();
+    if (!/^ch-[a-zA-Z0-9_-]{3,60}$/.test(channelId)) {
+      res.status(400).json({ error: 'Identifiant de canal invalide.' });
+      return;
+    }
+    const body = req.body as { code?: string; subscribed?: boolean } | undefined;
+    const callerCode = String(body?.code || req.headers['x-ondes-code'] || '')
+      .trim()
+      .toUpperCase();
+    const authCheck = verifyCallerForCode(req, callerCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    let set = channelSubscriberCodesStore.get(channelId);
+    if (body?.subscribed) {
+      if (!set) {
+        set = new Set();
+        channelSubscriberCodesStore.set(channelId, set);
+      }
+      if (set.size < 2000) set.add(callerCode);
+    } else if (set) {
+      set.delete(callerCode);
+    }
+    schedulePersist();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/channels/:channelId/admins', (req, res) => {
+    const channelId = String(req.params.channelId || '').trim();
+    if (!/^ch-[a-zA-Z0-9_-]{3,60}$/.test(channelId)) {
+      res.status(400).json({ error: 'Identifiant de canal invalide.' });
+      return;
+    }
+    const body = req.body as
+      | { ownerCode?: string; adminCodes?: string[] }
+      | undefined;
+    const callerCode = String(body?.ownerCode || req.headers['x-ondes-code'] || '')
+      .trim()
+      .toUpperCase();
+    const authCheck = verifyCallerForCode(req, callerCode);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    const storedChannel = channelsStore.get(channelId);
+    if (storedChannel && storedChannel.ownerCode.toUpperCase() !== callerCode) {
+      res.status(403).json({ error: 'Seul le créateur du canal peut nommer des admins.' });
+      return;
+    }
+    const rawAdmins = Array.isArray(body?.adminCodes) ? body!.adminCodes : [];
+    const cleanSet = new Set(
+      rawAdmins
+        .filter((v): v is string => typeof v === 'string' && /^OND-[A-Z0-9-]+$/i.test(v.trim()))
+        .map((v) => v.trim().toUpperCase())
+        .filter((v) => v !== callerCode)
+        .slice(0, 20)
+    );
+    if (cleanSet.size > 0) {
+      channelAdminsStore.set(channelId, cleanSet);
+    } else {
+      channelAdminsStore.delete(channelId);
+    }
+    schedulePersist();
+    res.json({ ok: true, adminCodes: Array.from(cleanSet) });
+  });
+
   app.get('/api/channels/lives', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const lives = Array.from(activeChannelLives.values())
@@ -9996,14 +10132,18 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
         ) {
           const channelId = msg.channelId.trim();
           const storedChannel = channelsStore.get(channelId);
+          const isChannelAdmin = Boolean(
+            channelAdminsStore.get(channelId)?.has(registeredCode)
+          );
           if (
             storedChannel &&
-            storedChannel.ownerCode.toUpperCase() !== registeredCode
+            storedChannel.ownerCode.toUpperCase() !== registeredCode &&
+            !isChannelAdmin
           ) {
             safeWsSend(ws, {
               type: 'live:error',
               channelId,
-              error: 'Seul le créateur du canal peut lancer un direct ici.',
+              error: 'Seuls le créateur et les admins peuvent lancer un direct ici.',
             });
             return;
           }
@@ -10026,6 +10166,7 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
             (typeof msg.channelName === 'string' && msg.channelName.trim().slice(0, 80)) ||
             storedChannel?.name ||
             'Canal Ondes';
+          const channelHandle = storedChannel?.handle || channelId;
           const hostName =
             (typeof msg.hostName === 'string' && msg.hostName.trim().slice(0, 64)) ||
             senderAcc?.name ||
@@ -10054,6 +10195,40 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
             channelId,
             live: publicLive,
           });
+
+          // Notify all known subscribers of this channel (in-app WS alert + Web Push)
+          const subscriberSet = new Set<string>();
+          const knownSubs = channelSubscriberCodesStore.get(channelId);
+          if (knownSubs) {
+            for (const c of knownSubs) subscriberSet.add(c);
+          }
+          if (storedChannel && Array.isArray(storedChannel.subscribers)) {
+            for (const c of storedChannel.subscribers) {
+              if (typeof c === 'string') subscriberSet.add(c.trim().toUpperCase());
+            }
+          }
+          subscriberSet.delete(registeredCode);
+
+          const alertPayload = {
+            type: 'live:started_alert',
+            channelId,
+            channelName,
+            channelHandle,
+            hostCode: registeredCode,
+            hostName,
+            title,
+            startedAt: live.startedAt,
+          };
+          for (const subCode of subscriberSet) {
+            pushToUserSockets(subCode, alertPayload);
+            void sendWebPushToCode(subCode, {
+              title: `🔴 EN DIRECT : ${channelName}`,
+              body: `${hostName} vient de lancer un direct — ${title}`,
+              tag: `live-${channelId}`,
+              url: `/?canal=${encodeURIComponent(channelHandle)}`,
+              type: 'live',
+            }).catch(() => {});
+          }
         } else if (
           msg.type === 'live:stop' &&
           registeredCode &&

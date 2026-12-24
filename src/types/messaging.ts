@@ -308,6 +308,7 @@ export interface ChannelItem {
   ownerPremium?: boolean;
   isCertified?: boolean;
   certifiedAt?: number;
+  adminCodes?: string[];
   subscribers: string[];
   subscriberCount: number;
   postCount: number;

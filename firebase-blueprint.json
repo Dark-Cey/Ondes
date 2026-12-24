@@ -462,6 +462,10 @@
           "type": "integer",
           "description": "Horodatage de certification en millisecondes."
         },
+        "adminCodes": {
+          "type": "array",
+          "description": "Liste limitée (max 20) des codes Ondes autorisés à publier, supprimer et lancer des directs dans ce canal."
+        },
         "isPublic": {
           "type": "boolean",
           "description": "Canal visible dans la recherche publique."

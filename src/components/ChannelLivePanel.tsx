@@ -48,6 +48,12 @@ export interface ChannelLiveWsEvent {
   candidate?: RTCIceCandidateInit;
   emoji?: string;
   error?: string;
+  channelName?: string;
+  channelHandle?: string;
+  hostCode?: string;
+  hostName?: string;
+  title?: string;
+  startedAt?: number;
 }
 
 interface FloatingReaction {

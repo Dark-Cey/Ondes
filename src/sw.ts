@@ -160,7 +160,8 @@ interface OndesPushPayload {
     | 'group_call'
     | 'certification'
     | 'test'
-    | 'urgent';
+    | 'urgent'
+    | 'live';
 }
 
 function sanitizeLocalUrl(raw?: string): string {
@@ -218,6 +219,7 @@ swSelf.addEventListener('push', (rawEv) => {
       const isHighPriority =
         isUrgent ||
         isInvite ||
+        payload.type === 'live' ||
         payload.type === 'call' ||
         payload.type === 'group_call';
       await swSelf.registration.showNotification(payload.title || 'Ondes', {
@@ -246,6 +248,7 @@ swSelf.addEventListener('notificationclick', (rawEv) => {
   const parsedTargetUrl = new URL(fullTargetUrl);
   const chatParam = parsedTargetUrl.searchParams.get('chat');
   const tabParam = parsedTargetUrl.searchParams.get('tab');
+  const canalParam = parsedTargetUrl.searchParams.get('canal');
 
   ev.waitUntil(
     (async () => {
@@ -258,6 +261,8 @@ swSelf.addEventListener('notificationclick', (rawEv) => {
         await client.focus();
         if (chatParam) {
           client.postMessage({ type: 'ondes:open-chat', chatCode: chatParam });
+        } else if (canalParam) {
+          client.postMessage({ type: 'ondes:open-canal', canal: canalParam });
         } else if (tabParam) {
           client.postMessage({ type: 'ondes:open-tab', tab: tabParam });
         }

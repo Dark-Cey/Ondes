@@ -204,6 +204,12 @@ function mapChannelDoc(
     isCertified,
     certifiedAt:
       typeof data.certifiedAtMs === 'number' ? data.certifiedAtMs : undefined,
+    adminCodes: Array.isArray(data.adminCodes)
+      ? data.adminCodes
+          .filter((v): v is string => typeof v === 'string' && /^OND-[A-Z0-9-]+$/i.test(v))
+          .map((v) => v.toUpperCase())
+          .slice(0, 20)
+      : [],
     subscribers: isOwner || subIds.has(id) ? [myCode || userUid] : [],
     subscriberCount: Math.max(0, Number(data.subscriberCount ?? 1)),
     postCount: Math.max(0, Number(data.postCount ?? 0)),
@@ -516,6 +522,7 @@ export async function createChannelInCloud(params: {
     ownerName,
     ownerUid: user.uid,
     isCertified: false,
+    adminCodes: [],
     subscribers: [ownerCode],
     subscriberCount: 1,
     postCount: 0,
@@ -593,6 +600,32 @@ export async function setChannelCertifiedInCloud(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${CHANNELS_COL}/${channelId}`);
   }
+}
+
+export async function updateChannelAdminsInCloud(
+  channelId: string,
+  adminCodes: string[],
+  preferredUser?: User | null
+): Promise<string[]> {
+  const user = await ensureChannelAuthUser(preferredUser);
+  if (!user) throw new Error('Session requise.');
+  const cleanCodes = Array.from(
+    new Set(
+      adminCodes
+        .map((c) => c.trim().toUpperCase())
+        .filter((c) => /^OND-[A-Z0-9-]+$/.test(c) && c.length >= 4 && c.length <= 24)
+    )
+  ).slice(0, 20);
+  const chRef = doc(db, CHANNELS_COL, channelId);
+  try {
+    await updateDoc(chRef, {
+      adminCodes: cleanCodes,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${CHANNELS_COL}/${channelId}`);
+  }
+  return cleanCodes;
 }
 
 export async function deleteChannelInCloud(

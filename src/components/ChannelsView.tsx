@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  UserCog,
   Users,
   Video,
   WifiOff,
@@ -46,6 +47,7 @@ import {
   subscribeChannelsAndPostsInCloud,
   toggleChannelPostReactionInCloud,
   toggleChannelSubscriptionInCloud,
+  updateChannelAdminsInCloud,
 } from '../utils/firebaseChannels';
 import { renderTextWithLinks } from '../utils/linkHelpers';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -73,6 +75,8 @@ interface ChannelsViewProps {
   getIceServers?: () => RTCIceServer[];
   sendLiveWs?: (payload: Record<string, unknown>) => boolean;
   subscribeLiveEvents?: (listener: (ev: ChannelLiveWsEvent) => void) => () => void;
+  pendingLiveChannelId?: string | null;
+  onConsumeLiveChannel?: () => void;
   onNotice?: (message: string) => void;
 }
 
@@ -256,6 +260,8 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   getIceServers,
   sendLiveWs,
   subscribeLiveEvents,
+  pendingLiveChannelId = null,
+  onConsumeLiveChannel,
   onNotice,
 }) => {
   const initialCache = useMemo(() => readCache(), []);
@@ -300,6 +306,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   const [errorBanner, setErrorBanner] = useState('');
   const [sharePostId, setSharePostId] = useState<string | null>(null);
   const [showInvitePanel, setShowInvitePanel] = useState(false);
+  const [showAdminsPanel, setShowAdminsPanel] = useState(false);
+  const [adminCodeInput, setAdminCodeInput] = useState('');
+  const [savingAdmins, setSavingAdmins] = useState(false);
+  const [adminsError, setAdminsError] = useState('');
   const [inviteCopied, setInviteCopied] = useState(false);
   const [certifyingChannelId, setCertifyingChannelId] = useState<string | null>(null);
   const [downloadingPostId, setDownloadingPostId] = useState<string | null>(null);
@@ -307,6 +317,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   const [videoErrors, setVideoErrors] = useState<Record<string, 'missing' | 'playback'>>({});
   const [videoRetryKeys, setVideoRetryKeys] = useState<Record<string, number>>({});
   const viewedPostIdsRef = useRef<Set<string>>(new Set());
+  const syncedSubSigRef = useRef<string>('');
 
   const myUpper = myCode.trim().toUpperCase();
 
@@ -389,6 +400,29 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     }
     return unsub;
   }, [subscribeLiveEvents, wsConnected, sendLiveWs]);
+
+  // Keep server informed of the user's subscribed channels so live alerts reach them
+  useEffect(() => {
+    if (!isOnline || !myCode || channels.length === 0) return;
+    const subIds = channels
+      .filter((ch) =>
+        ch.subscribers.some((s) => s.toUpperCase() === myUpper)
+      )
+      .map((ch) => ch.id)
+      .sort();
+    if (subIds.length === 0) return;
+    const sig = `${myUpper}:${subIds.join(',')}`;
+    if (syncedSubSigRef.current === sig) return;
+    syncedSubSigRef.current = sig;
+    fetch('/api/channels/subscriptions/sync', {
+      method: 'POST',
+      headers: buildApiHeaders(true, syncKey),
+      body: JSON.stringify({ code: myCode, channelIds: subIds }),
+    }).catch(() => {
+      // Allow retry later if offline/transient failure
+      syncedSubSigRef.current = '';
+    });
+  }, [buildApiHeaders, channels, isOnline, myCode, myUpper, syncKey]);
 
   const legacyMigratedRef = useRef(false);
   const authUidKey = firebaseUser?.uid ?? '';
@@ -574,8 +608,29 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     setMobileShowPane(true);
     setShowComposer(false);
     setShowInvitePanel(false);
+    setShowAdminsPanel(false);
+    setAdminsError('');
     setComposerError('');
   };
+
+  // Auto-open live session when clicking "Regarder" on a live notification banner
+  useEffect(() => {
+    if (!pendingLiveChannelId) return;
+    const found = channels.find((c) => c.id === pendingLiveChannelId);
+    const liveSummary = activeLives[pendingLiveChannelId];
+    const targetName = found?.name || liveSummary?.channelName || 'Canal Ondes';
+    setSelectedChannelId(pendingLiveChannelId);
+    setMobileShowPane(true);
+    setShowComposer(false);
+    setShowInvitePanel(false);
+    setShowAdminsPanel(false);
+    setLiveSession({
+      mode: 'viewer',
+      channelId: pendingLiveChannelId,
+      channelName: targetName,
+    });
+    onConsumeLiveChannel?.();
+  }, [activeLives, channels, onConsumeLiveChannel, pendingLiveChannelId]);
 
   // Auto-open channel when arriving from an invite link (?canal=handle or ?channel=id)
   useEffect(() => {
@@ -738,10 +793,72 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
           ? `Abonné à « ${channel.name} »`
           : `Désabonné de « ${channel.name} »`
       );
+      fetch(`/api/channels/${encodeURIComponent(channel.id)}/subscription`, {
+        method: 'POST',
+        headers: buildApiHeaders(true, syncKey),
+        body: JSON.stringify({ code: myCode, subscribed: res.subscribed }),
+      }).catch(() => {
+        // non-fatal best effort sync
+      });
     } catch (err) {
       onNotice?.(
         formatFriendlyChannelError(err, 'Impossible de mettre à jour l’abonnement.')
       );
+    }
+  };
+
+  const handleUpdateChannelAdmins = async (
+    channel: ChannelItem,
+    nextAdminCodes: string[]
+  ): Promise<boolean> => {
+    if (!myCode || !isOnline || savingAdmins) return false;
+    setAdminsError('');
+    setSavingAdmins(true);
+    const normalized = Array.from(
+      new Set(
+        nextAdminCodes
+          .map((c) => c.trim().toUpperCase())
+          .filter(
+            (c) =>
+              /^OND-[A-Z0-9-]+$/.test(c) &&
+              c.length >= 4 &&
+              c.length <= 24 &&
+              c !== channel.ownerCode.toUpperCase()
+          )
+      )
+    ).slice(0, 20);
+    try {
+      const saved = await updateChannelAdminsInCloud(
+        channel.id,
+        normalized,
+        firebaseUser
+      );
+      setChannels((prev) => {
+        const next = prev.map((c) =>
+          c.id === channel.id ? { ...c, adminCodes: saved } : c
+        );
+        writeCache(next, posts);
+        return next;
+      });
+      await fetch(`/api/channels/${encodeURIComponent(channel.id)}/admins`, {
+        method: 'POST',
+        headers: buildApiHeaders(true, syncKey),
+        body: JSON.stringify({ ownerCode: myCode, adminCodes: saved }),
+      }).catch(() => {
+        // Firestore remains authoritative
+      });
+      onNotice?.('Liste des admins mise à jour.');
+      return true;
+    } catch (err) {
+      setAdminsError(
+        formatFriendlyChannelError(
+          err,
+          'Impossible de mettre à jour les admins pour le moment.'
+        )
+      );
+      return false;
+    } finally {
+      setSavingAdmins(false);
     }
   };
 
@@ -859,6 +976,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
   const handlePublishPost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedChannel || publishing) return;
+    if (!canManageSelectedChannel) {
+      setComposerError('Seuls le créateur et les admins peuvent publier dans ce canal.');
+      return;
+    }
     if (!isOnline) {
       setComposerError('Connexion internet requise pour publier dans un canal.');
       return;
@@ -1128,6 +1249,13 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     selectedChannel && myUpper && selectedChannel.ownerCode.toUpperCase() === myUpper
   );
   const isSelectedOwner = isSelectedOwnerByUid || (isSelectedOwnerByCode && !selectedChannel?.ownerUid);
+  const isSelectedAdmin = Boolean(
+    selectedChannel &&
+      myUpper &&
+      Array.isArray(selectedChannel.adminCodes) &&
+      selectedChannel.adminCodes.some((c) => c.toUpperCase() === myUpper)
+  );
+  const canManageSelectedChannel = isSelectedOwner || isSelectedAdmin;
   const isSelectedOwnerDifferentSession = Boolean(
     selectedChannel && isSelectedOwnerByCode && selectedChannel.ownerUid && currentAuthUid && selectedChannel.ownerUid !== currentAuthUid
   );
@@ -1280,6 +1408,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
             filteredChannels.map((ch) => {
               const active = selectedChannelId === ch.id;
               const isMine = myUpper && ch.ownerCode.toUpperCase() === myUpper;
+              const isAdmin =
+                myUpper &&
+                Array.isArray(ch.adminCodes) &&
+                ch.adminCodes.some((c) => c.toUpperCase() === myUpper);
               const isSub =
                 myUpper && ch.subscribers.some((s) => s.toUpperCase() === myUpper);
               return (
@@ -1323,9 +1455,9 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       <span>Direct</span>
                     </span>
                   ) : (
-                    (isMine || isSub) && (
+                    (isMine || isAdmin || isSub) && (
                       <span className="shrink-0 rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:text-teal-300">
-                        {isMine ? 'Créateur' : 'Abonné'}
+                        {isMine ? 'Créateur' : isAdmin ? 'Admin' : 'Abonné'}
                       </span>
                     )
                   )}
@@ -1404,7 +1536,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
             <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap sm:justify-end">
               {selectedChannel ? (
                 <>
-                  {isSelectedOwner ? (
+                  {canManageSelectedChannel ? (
                     <>
                       <button
                         type="button"
@@ -1464,9 +1596,33 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                     </button>
                   )}
 
+                  {isSelectedOwner && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAdminsPanel((v) => !v);
+                        setShowInvitePanel(false);
+                        setAdminsError('');
+                      }}
+                      aria-label="Gérer les admins"
+                      title="Nommer ou retirer des admins de ce canal"
+                      className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                        showAdminsPanel
+                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-200'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-500 hover:text-indigo-700 dark:hover:text-indigo-300'
+                      }`}
+                    >
+                      <UserCog className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Admins</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => setShowInvitePanel((v) => !v)}
+                    onClick={() => {
+                      setShowInvitePanel((v) => !v);
+                      setShowAdminsPanel(false);
+                    }}
                     aria-label="Inviter par lien"
                     title="Inviter sur ce canal par lien"
                     className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
@@ -1626,6 +1782,182 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
               )}
             </div>
           )}
+
+          {selectedChannel && isSelectedOwner && showAdminsPanel && (
+            <div className="mx-auto mt-3 max-w-3xl rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/35 p-3 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-indigo-950 dark:text-indigo-200">
+                    Admins du canal « {selectedChannel.name} »
+                  </p>
+                  <p className="text-[11px] text-indigo-800/80 dark:text-indigo-300/80">
+                    Seuls vous et les admins nommés pouvez publier et lancer des directs (max 20).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAdminsPanel(false)}
+                  aria-label="Fermer"
+                  className="shrink-0 rounded-lg p-1 text-indigo-700/70 hover:bg-indigo-100 dark:text-indigo-300/70 dark:hover:bg-indigo-900/50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Current admins */}
+              <div className="space-y-1.5">
+                {(selectedChannel.adminCodes ?? []).length === 0 ? (
+                  <p className="text-[11px] italic text-slate-500 dark:text-slate-400">
+                    Aucun admin nommé pour le moment — vous seul pouvez publier.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(selectedChannel.adminCodes ?? []).map((code) => {
+                      const matched = contacts.find(
+                        (c) => c.code.toUpperCase() === code.toUpperCase()
+                      );
+                      return (
+                        <span
+                          key={code}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-800 dark:text-slate-100"
+                        >
+                          <span className="truncate max-w-[160px]">
+                            {matched ? `${matched.name} (${code})` : code}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={savingAdmins || !isOnline}
+                            onClick={() => {
+                              const next = (selectedChannel.adminCodes ?? []).filter(
+                                (c) => c.toUpperCase() !== code.toUpperCase()
+                              );
+                              void handleUpdateChannelAdmins(selectedChannel, next);
+                            }}
+                            aria-label={`Retirer ${code}`}
+                            className="rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 disabled:opacity-50"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Manual code form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const candidate = adminCodeInput.trim().toUpperCase();
+                  if (!/^OND-[A-Z0-9-]+$/.test(candidate) || candidate.length > 24) {
+                    setAdminsError('Saisissez un code Ondes valide (ex. OND-ABC123).');
+                    return;
+                  }
+                  if (candidate === selectedChannel.ownerCode.toUpperCase()) {
+                    setAdminsError('Vous êtes déjà le créateur du canal.');
+                    return;
+                  }
+                  const current = selectedChannel.adminCodes ?? [];
+                  if (current.some((c) => c.toUpperCase() === candidate)) {
+                    setAdminsError('Cet utilisateur est déjà admin.');
+                    return;
+                  }
+                  if (current.length >= 20) {
+                    setAdminsError('Limite maximale de 20 admins atteinte.');
+                    return;
+                  }
+                  void handleUpdateChannelAdmins(selectedChannel, [...current, candidate]).then(
+                    (ok) => {
+                      if (ok) setAdminCodeInput('');
+                    }
+                  );
+                }}
+                className="flex flex-col sm:flex-row gap-2"
+              >
+                <input
+                  type="text"
+                  value={adminCodeInput}
+                  onChange={(e) => {
+                    setAdminCodeInput(e.target.value);
+                    if (adminsError) setAdminsError('');
+                  }}
+                  placeholder="Code Ondes (ex. OND-ABC123)"
+                  className="w-full min-w-0 flex-1 min-h-[38px] rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-slate-100 uppercase focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingAdmins || !isOnline}
+                  className="inline-flex min-h-[38px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50 whitespace-nowrap"
+                >
+                  {savingAdmins ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  <span>Nommer admin</span>
+                </button>
+              </form>
+
+              {adminsError && (
+                <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                  {adminsError}
+                </p>
+              )}
+
+              {/* Quick appoint from contacts */}
+              {contacts.some(
+                (c) =>
+                  !c.isGroup &&
+                  /^OND-[A-Z0-9-]+$/i.test(c.code) &&
+                  c.code.toUpperCase() !== selectedChannel.ownerCode.toUpperCase() &&
+                  !(selectedChannel.adminCodes ?? []).some(
+                    (a) => a.toUpperCase() === c.code.toUpperCase()
+                  )
+              ) && (
+                <div className="space-y-1.5 pt-2 border-t border-indigo-200/70 dark:border-indigo-900/70">
+                  <p className="text-[11px] font-medium text-indigo-800/80 dark:text-indigo-300/80">
+                    Nommer rapidement un contact :
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {contacts
+                      .filter(
+                        (c) =>
+                          !c.isGroup &&
+                          /^OND-[A-Z0-9-]+$/i.test(c.code) &&
+                          c.code.toUpperCase() !== selectedChannel.ownerCode.toUpperCase() &&
+                          !(selectedChannel.adminCodes ?? []).some(
+                            (a) => a.toUpperCase() === c.code.toUpperCase()
+                          )
+                      )
+                      .slice(0, 12)
+                      .map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          disabled={savingAdmins || !isOnline}
+                          onClick={() => {
+                            const current = selectedChannel.adminCodes ?? [];
+                            if (current.length >= 20) {
+                              setAdminsError('Limite maximale de 20 admins atteinte.');
+                              return;
+                            }
+                            void handleUpdateChannelAdmins(selectedChannel, [
+                              ...current,
+                              c.code.toUpperCase(),
+                            ]);
+                          }}
+                          className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-indigo-500 disabled:opacity-50"
+                        >
+                          <Plus className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                          <span className="truncate max-w-[140px]">{c.name}</span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Feed Content */}
@@ -1704,7 +2036,11 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                     disabled={!isOnline}
                     onClick={() =>
                       setLiveSession({
-                        mode: isSelectedOwner ? 'host' : 'viewer',
+                        mode:
+                          myUpper &&
+                          activeLives[selectedChannel.id].hostCode.toUpperCase() === myUpper
+                            ? 'host'
+                            : 'viewer',
                         channelId: selectedChannel.id,
                         channelName: selectedChannel.name,
                       })
@@ -1713,7 +2049,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                   >
                     <Radio className="h-3.5 w-3.5" />
                     <span>
-                      {isSelectedOwner ? 'Reprendre le direct' : 'Rejoindre'}
+                      {myUpper &&
+                      activeLives[selectedChannel.id].hostCode.toUpperCase() === myUpper
+                        ? 'Reprendre le direct'
+                        : 'Rejoindre'}
                     </span>
                   </button>
                 </div>
@@ -1767,8 +2106,16 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                 </div>
               )}
 
-            {/* Publish Composer (owner only) */}
-            {selectedChannel && isSelectedOwner && showComposer && (
+            {/* Read-only notice for non-admin subscribers */}
+            {selectedChannel && !canManageSelectedChannel && (
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
+                <span>Seuls le créateur et les admins peuvent publier dans ce canal.</span>
+              </div>
+            )}
+
+            {/* Publish Composer (owner & admins only) */}
+            {selectedChannel && canManageSelectedChannel && showComposer && (
               <form
                 onSubmit={handlePublishPost}
                 className="rounded-2xl border border-teal-200 dark:border-teal-900 bg-white dark:bg-slate-900 p-4 shadow-xs space-y-3"
@@ -1950,13 +2297,13 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                   </h4>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     {selectedChannel
-                      ? isSelectedOwner
+                      ? canManageSelectedChannel
                         ? 'Publiez votre première vidéo (MP4, WebM, MOV) ou un lien YouTube / TikTok.'
-                        : 'Les vidéos publiées par le créateur apparaîtront ici.'
+                        : 'Les vidéos publiées par le créateur et les admins apparaîtront ici.'
                       : 'Créez votre propre canal façon Telegram pour partager vos vidéos avec tout Ondes.'}
                   </p>
                 </div>
-                {selectedChannel && isSelectedOwner ? (
+                {selectedChannel && canManageSelectedChannel ? (
                   <button
                     type="button"
                     onClick={() => setShowComposer(true)}
@@ -1981,10 +2328,17 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
               </div>
             ) : (
               displayedPosts.map((post) => {
+                const postChannel = channels.find((c) => c.id === post.channelId);
+                const isPostChannelAdmin = Boolean(
+                  myUpper &&
+                    Array.isArray(postChannel?.adminCodes) &&
+                    postChannel.adminCodes.some((c) => c.toUpperCase() === myUpper)
+                );
                 const canDelete = Boolean(
                   myUpper &&
                     (post.authorCode.toUpperCase() === myUpper ||
-                      selectedChannel?.ownerCode.toUpperCase() === myUpper ||
+                      postChannel?.ownerCode.toUpperCase() === myUpper ||
+                      isPostChannelAdmin ||
                       isOwnerAccount)
                 );
                 const ecoBlocked =

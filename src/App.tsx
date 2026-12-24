@@ -677,6 +677,17 @@ export default function App() {
   });
   const [urgentNotice, setUrgentNotice] =
     useState<UrgentAnnouncementNotice | null>(null);
+  const [liveAlert, setLiveAlert] = useState<{
+    channelId: string;
+    channelName: string;
+    channelHandle: string;
+    hostName: string;
+    title: string;
+    startedAt: number;
+  } | null>(null);
+  const [pendingLiveChannelId, setPendingLiveChannelId] = useState<string | null>(
+    null
+  );
   const [forwardingMessage, setForwardingMessage] =
     useState<ChatMessage | null>(null);
 
@@ -3252,6 +3263,43 @@ export default function App() {
             void handleIncomingCallSignalRef.current(parsed.signal);
           } else if (typeof parsed.type === 'string' && parsed.type.startsWith('live:')) {
             const liveEv = parsed as unknown as ChannelLiveWsEvent;
+            if (
+              liveEv.type === 'live:started_alert' &&
+              liveEv.channelId &&
+              liveEv.channelName
+            ) {
+              const alertChannelId = liveEv.channelId;
+              const alertChannelName = liveEv.channelName;
+              const alertTitle = liveEv.title || `Direct — ${alertChannelName}`;
+              const alertHost = liveEv.hostName || 'Créateur';
+              setLiveAlert({
+                channelId: alertChannelId,
+                channelName: alertChannelName,
+                channelHandle: liveEv.channelHandle || alertChannelId,
+                hostName: alertHost,
+                title: alertTitle,
+                startedAt: liveEv.startedAt || Date.now(),
+              });
+              playNotifySound('message');
+              if (
+                typeof document !== 'undefined' &&
+                document.hidden &&
+                (profileRef.current?.notificationsEnabled ?? true)
+              ) {
+                void showSystemNotification(
+                  `🔴 EN DIRECT : ${alertChannelName}`,
+                  `${alertHost} vient de lancer un direct — ${alertTitle}`,
+                  `ondes-live-${alertChannelId}`,
+                  { requireInteraction: true }
+                );
+              }
+            } else if (
+              liveEv.type === 'live:ended' &&
+              liveEv.channelId
+            ) {
+              const endedId = liveEv.channelId;
+              setLiveAlert((prev) => (prev && prev.channelId === endedId ? null : prev));
+            }
             for (const listener of liveEventListenersRef.current) {
               try {
                 listener(liveEv);
@@ -4575,7 +4623,7 @@ export default function App() {
     if (!('serviceWorker' in navigator)) return;
     const handleSwMessage = (ev: MessageEvent) => {
       const data = ev.data as
-        | { type?: string; chatCode?: string; tab?: string }
+        | { type?: string; chatCode?: string; tab?: string; canal?: string }
         | undefined;
       if (data?.type === 'ondes:open-chat' && data.chatCode) {
         openChatByCode(data.chatCode);
@@ -4583,6 +4631,13 @@ export default function App() {
         setActiveTab('rencontre');
         setMobileView('list');
         setFocusInvitationsNonce((n) => n + 1);
+      } else if (data?.type === 'ondes:open-canal' && typeof data.canal === 'string') {
+        const targetCanal = data.canal.trim();
+        if (targetCanal) {
+          setInitialChannelInvite(targetCanal);
+          setActiveTab('shorts');
+          setMobileView('list');
+        }
       } else if (data?.type === 'ondes:open-tab' && data.tab === 'calls') {
         setActiveTab('calls');
         setMobileView('list');
@@ -9237,6 +9292,47 @@ export default function App() {
         </div>
       )}
 
+      {liveAlert && (
+        <div
+          role="alert"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 border-b border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/75 px-3.5 sm:px-4 py-2 text-rose-950 dark:text-rose-100 shrink-0"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-500 animate-pulse" />
+            <p className="min-w-0 text-xs leading-snug line-clamp-2">
+              <span className="font-bold">EN DIRECT · {liveAlert.channelName} — </span>
+              <span>
+                {liveAlert.hostName} : {liveAlert.title}
+              </span>
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = liveAlert.channelId;
+                setLiveAlert(null);
+                setPendingLiveChannelId(targetId);
+                setActiveTab('shorts');
+                setMobileView('list');
+              }}
+              className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 whitespace-nowrap"
+            >
+              <Radio className="h-3.5 w-3.5" />
+              <span>Regarder</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLiveAlert(null)}
+              aria-label="Fermer l’alerte de direct"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-800 dark:text-rose-200 hover:bg-rose-200/70 dark:hover:bg-rose-900/60 shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {showMonthlyUsernameAlert && (
         <div
           role="alert"
@@ -9942,6 +10038,8 @@ export default function App() {
               getIceServers={getLiveIceServers}
               sendLiveWs={sendLiveWs}
               subscribeLiveEvents={subscribeLiveEvents}
+              pendingLiveChannelId={pendingLiveChannelId}
+              onConsumeLiveChannel={() => setPendingLiveChannelId(null)}
               onNotice={showNotice}
             />
           ) : activeTab === 'outbox' ? (

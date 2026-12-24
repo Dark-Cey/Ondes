@@ -217,6 +217,28 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAdminCodesList(list) {
+      return list is list &&
+        list.size() <= 20 &&
+        (
+          list.size() == 0 ||
+          (
+            list[0] is string &&
+            list[0].size() >= 4 &&
+            list[0].size() <= 24 &&
+            list[0].matches('^OND-[A-Z0-9\\-]+$')
+          )
+        );
+    }
+
+    function isChannelAdminByCode(channelData) {
+      return isSignedIn() &&
+        'adminCodes' in channelData &&
+        channelData.adminCodes is list &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.ondesCode in channelData.adminCodes;
+    }
+
     function isValidChannel(data, channelId) {
       return data.keys().hasAll([
           'id',
@@ -244,6 +266,7 @@ service cloud.firestore {
           'ownerName',
           'isCertified',
           'certifiedAtMs',
+          'adminCodes',
           'isPublic',
           'subscriberCount',
           'postCount',
@@ -265,6 +288,7 @@ service cloud.firestore {
         data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 64 &&
         data.isCertified is bool &&
         (!('certifiedAtMs' in data) || (data.certifiedAtMs is int && data.certifiedAtMs >= 0)) &&
+        (!('adminCodes' in data) || isValidAdminCodesList(data.adminCodes)) &&
         data.isPublic is bool &&
         data.subscriberCount is int && data.subscriberCount >= 0 && data.subscriberCount <= 1000000 &&
         data.postCount is int && data.postCount >= 0 && data.postCount <= 100000 &&
@@ -697,6 +721,7 @@ service cloud.firestore {
         incoming().isPublic == true &&
         incoming().subscriberCount == 1 &&
         incoming().postCount == 0 &&
+        (!('adminCodes' in incoming()) || incoming().adminCodes.size() == 0) &&
         (incoming().isCertified == false || isOwnerAdmin()) &&
         incoming().updatedAt == request.time;
 
@@ -724,6 +749,16 @@ service cloud.firestore {
               'name',
               'description',
               'ownerName',
+              'adminCodes',
+              'postCount',
+              'lastPostAtMs',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            isChannelAdminByCode(existing()) &&
+            incoming().isCertified == existing().isCertified &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
               'postCount',
               'lastPostAtMs',
               'updatedAt'
@@ -804,7 +839,10 @@ service cloud.firestore {
         incoming().views == 1 &&
         incoming().updatedAt == request.time &&
         exists(/databases/$(database)/documents/channels/$(incoming().channelId)) &&
-        get(/databases/$(database)/documents/channels/$(incoming().channelId)).data.ownerUid == request.auth.uid;
+        (
+          get(/databases/$(database)/documents/channels/$(incoming().channelId)).data.ownerUid == request.auth.uid ||
+          isChannelAdminByCode(get(/databases/$(database)/documents/channels/$(incoming().channelId)).data)
+        );
 
       allow update: if isSignedIn() &&
         isValidId(postId) &&
@@ -839,7 +877,17 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() &&
         isValidId(postId) &&
-        (existing().authorUid == request.auth.uid || isOwnerAdmin());
+        (
+          existing().authorUid == request.auth.uid ||
+          isOwnerAdmin() ||
+          (
+            exists(/databases/$(database)/documents/channels/$(existing().channelId)) &&
+            (
+              get(/databases/$(database)/documents/channels/$(existing().channelId)).data.ownerUid == request.auth.uid ||
+              isChannelAdminByCode(get(/databases/$(database)/documents/channels/$(existing().channelId)).data)
+            )
+          )
+        );
     }
   }
 }

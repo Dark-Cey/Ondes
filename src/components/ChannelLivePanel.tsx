@@ -54,6 +54,18 @@ export interface ChannelLiveWsEvent {
   hostName?: string;
   title?: string;
   startedAt?: number;
+  endedAt?: number;
+  durationSec?: number;
+}
+
+export interface EndedChannelLiveInfo {
+  channelId: string;
+  channelName: string;
+  title: string;
+  startedAt: number;
+  endedAt: number;
+  durationSec: number;
+  peakViewers: number;
 }
 
 interface FloatingReaction {
@@ -73,6 +85,7 @@ interface ChannelLivePanelProps {
   getIceServers: () => RTCIceServer[];
   sendLiveWs: (payload: Record<string, unknown>) => boolean;
   subscribeLiveEvents: (listener: (ev: ChannelLiveWsEvent) => void) => () => void;
+  onHostLiveEnded?: (info: EndedChannelLiveInfo) => void;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }
@@ -100,6 +113,7 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
   getIceServers,
   sendLiveWs,
   subscribeLiveEvents,
+  onHostLiveEnded,
   onClose,
   onNotice,
 }) => {
@@ -130,9 +144,17 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
   const pendingIceByPeerRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const isBroadcastingRef = useRef(false);
+  const liveStartedAtRef = useRef<number>(initialLive?.startedAt ?? 0);
+  const liveTitleRef = useRef<string>(initialLive?.title || `Direct — ${channelName}`);
+  const peakViewersRef = useRef<number>(initialLive?.viewerCount ?? 0);
+  const hasReportedEndedRef = useRef(false);
   const sendLiveWsRef = useRef(sendLiveWs);
   const getIceServersRef = useRef(getIceServers);
+  const onHostLiveEndedRef = useRef(onHostLiveEnded);
   const onNoticeRef = useRef(onNotice);
+  useEffect(() => {
+    onHostLiveEndedRef.current = onHostLiveEnded;
+  }, [onHostLiveEnded]);
   const hostCodeRef = useRef(initialLive?.hostCode ?? '');
 
   useEffect(() => {
@@ -366,6 +388,10 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
 
       if (ev.type === 'live:started' && mode === 'host' && ev.live) {
         isBroadcastingRef.current = true;
+        hasReportedEndedRef.current = false;
+        liveStartedAtRef.current = ev.live.startedAt || Date.now();
+        liveTitleRef.current = ev.live.title || `Direct — ${channelName}`;
+        peakViewersRef.current = Math.max(peakViewersRef.current, ev.live.viewerCount || 0);
         setActiveLive(ev.live);
         setNowMs(Date.now());
         setPhase('live');
@@ -377,8 +403,27 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
         setNowMs(Date.now());
         setPhase('live');
       } else if (ev.type === 'live:updated' && ev.live) {
+        if (mode === 'host') {
+          peakViewersRef.current = Math.max(peakViewersRef.current, ev.live.viewerCount || 0);
+        }
         setActiveLive(ev.live);
       } else if (ev.type === 'live:ended') {
+        if (mode === 'host' && isBroadcastingRef.current && !hasReportedEndedRef.current) {
+          hasReportedEndedRef.current = true;
+          const endedAt = ev.endedAt || Date.now();
+          const startedAt = ev.startedAt || liveStartedAtRef.current || endedAt;
+          const durationSec =
+            ev.durationSec || Math.max(1, Math.round((endedAt - startedAt) / 1000));
+          onHostLiveEndedRef.current?.({
+            channelId,
+            channelName,
+            title: ev.title || liveTitleRef.current || `Direct — ${channelName}`,
+            startedAt,
+            endedAt,
+            durationSec,
+            peakViewers: peakViewersRef.current,
+          });
+        }
         isBroadcastingRef.current = false;
         closeAllPeers();
         setPhase('ended');
@@ -569,6 +614,21 @@ export const ChannelLivePanel: React.FC<ChannelLivePanelProps> = ({
 
   const handleClose = () => {
     if (mode === 'host' && isBroadcastingRef.current) {
+      if (!hasReportedEndedRef.current) {
+        hasReportedEndedRef.current = true;
+        const endedAt = Date.now();
+        const startedAt = liveStartedAtRef.current || endedAt;
+        const durationSec = Math.max(1, Math.round((endedAt - startedAt) / 1000));
+        onHostLiveEndedRef.current?.({
+          channelId,
+          channelName,
+          title: liveTitleRef.current || titleInput.trim() || `Direct — ${channelName}`,
+          startedAt,
+          endedAt,
+          durationSec,
+          peakViewers: peakViewersRef.current,
+        });
+      }
       sendLiveWs({ type: 'live:stop', channelId });
       isBroadcastingRef.current = false;
     } else if (mode === 'viewer') {

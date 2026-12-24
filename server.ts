@@ -1525,6 +1525,38 @@ function isCertificationActiveForCode(code: string): {
   return { isPremium: false };
 }
 
+function resolveLiveContactBadge(code: string): boolean | undefined {
+  const clean = code.trim().toUpperCase();
+  if (!clean || clean.startsWith('GRP-')) return undefined;
+  const cert = isCertificationActiveForCode(clean);
+  if (cert.revoked || cert.expired) return false;
+  const peerAcc = accountByCode.get(clean);
+  if (peerAcc?.badgeHidden) return false;
+  if (cert.isPremium) return true;
+  if (peerAcc?.isPremium) return true;
+  const peerStub = hydratedDirectoryByCode.get(clean);
+  if (peerStub?.isPremium) return true;
+  return undefined;
+}
+
+function enrichContactForResponse(c: ServerContactItem): ServerContactItem {
+  if (c.isGroup) return c;
+  const peerAcc = accountByCode.get(c.code.toUpperCase());
+  const liveBadge = resolveLiveContactBadge(c.code);
+  const nextAvatar =
+    peerAcc?.avatarData && !c.avatarData ? peerAcc.avatarData : c.avatarData;
+  const nextIsPremium =
+    liveBadge !== undefined ? liveBadge : Boolean(c.isPremium);
+  if (nextAvatar === c.avatarData && nextIsPremium === Boolean(c.isPremium)) {
+    return c;
+  }
+  return {
+    ...c,
+    avatarData: nextAvatar,
+    isPremium: nextIsPremium,
+  };
+}
+
 function pushToUserSockets(code: string, payload: unknown) {
   const clean = code.trim().toUpperCase();
   const sockets = wsClientsByCode.get(clean);
@@ -2620,7 +2652,7 @@ async function startServer() {
           cert.isPremium && account?.appTheme && isValidServerAppTheme(account.appTheme)
             ? account.appTheme
             : 'emerald',
-        contacts: account?.contacts ?? [],
+        contacts: (account?.contacts ?? []).map(enrichContactForResponse),
         messages: sanitizeMessagesForAccountResponse(
           cred.ondesCode,
           account?.messages ?? []
@@ -4600,7 +4632,7 @@ async function startServer() {
         avatarData: account.avatarData,
         premiumRequest: latestReq,
       },
-      contacts: account.contacts,
+      contacts: account.contacts.map(enrichContactForResponse),
       messages: sanitizeMessagesForAccountResponse(code, account.messages),
       statuses: [...myStatuses, ...contactStatuses],
       serverTime: Date.now(),
@@ -4613,12 +4645,13 @@ async function startServer() {
       [...certificationRequestStore].reverse().find((r) => r.code === account.code) ??
       null;
     const contactPart = account.contacts
-      .map(
-        (c) =>
-          `${c.code}:${c.name}:${c.lastMessageAt}:${c.pinnedMessageId ?? ''}:${
-            c.members?.length ?? 0
-          }:${c.isPremium ? 1 : 0}:${c.avatarData?.length ?? 0}`
-      )
+      .map((c) => {
+        const liveBadge = c.isGroup ? undefined : resolveLiveContactBadge(c.code);
+        const effPremium = liveBadge !== undefined ? liveBadge : Boolean(c.isPremium);
+        return `${c.code}:${c.name}:${c.lastMessageAt}:${c.pinnedMessageId ?? ''}:${
+          c.members?.length ?? 0
+        }:${effPremium ? 1 : 0}:${c.avatarData?.length ?? 0}`;
+      })
       .join('|');
     const msgPart = account.messages
       .map((m) => {
@@ -4814,10 +4847,16 @@ async function startServer() {
         const cCode = c.code.toUpperCase();
         const prev = contactMap.get(cCode);
         if (!prev) {
+          const liveBadge = c.isGroup ? undefined : resolveLiveContactBadge(cCode);
           contactMap.set(cCode, {
             ...c,
             code: cCode,
             avatarData: sanitizeAvatarData(c.avatarData),
+            isPremium: c.isGroup
+              ? undefined
+              : liveBadge !== undefined
+              ? liveBadge
+              : Boolean(c.isPremium),
           });
           serverStateMutated = true;
         } else {
@@ -4826,6 +4865,7 @@ async function startServer() {
               ? c.members
               : prev.members;
           const peerAcc = accountByCode.get(cCode);
+          const liveBadge = c.isGroup || prev.isGroup ? undefined : resolveLiveContactBadge(cCode);
           const nextContact: ServerContactItem = {
             ...prev,
             name: c.name || prev.name,
@@ -4842,13 +4882,19 @@ async function startServer() {
             groupCode: c.groupCode ?? prev.groupCode,
             createdByCode: c.createdByCode ?? prev.createdByCode,
             members: mergedMembers,
-            isPremium: Boolean(c.isPremium ?? prev.isPremium),
+            isPremium:
+              prev.isGroup || c.isGroup
+                ? undefined
+                : liveBadge !== undefined
+                ? liveBadge
+                : Boolean(prev.isPremium || c.isPremium),
             lastMessageAt: Math.max(prev.lastMessageAt, c.lastMessageAt ?? 0),
           };
           if (
             nextContact.name !== prev.name ||
             nextContact.lastMessageAt > prev.lastMessageAt ||
             nextContact.pinnedMessageId !== prev.pinnedMessageId ||
+            Boolean(nextContact.isPremium) !== Boolean(prev.isPremium) ||
             (nextContact.members?.length ?? 0) > (prev.members?.length ?? 0)
           ) {
             serverStateMutated = true;
@@ -5216,12 +5262,7 @@ async function startServer() {
         rencontreVisible: account.rencontreVisible !== false,
         premiumRequest: latestReq,
       },
-      contacts: account.contacts.map((c) => {
-        const peerAcc = !c.isGroup ? accountByCode.get(c.code.toUpperCase()) : undefined;
-        return peerAcc?.avatarData && !c.avatarData
-          ? { ...c, avatarData: peerAcc.avatarData }
-          : c;
-      }),
+      contacts: account.contacts.map(enrichContactForResponse),
       messages: sanitizeMessagesForAccountResponse(account.code, account.messages),
       statuses: [...myStatuses, ...contactStatuses],
       serverBootId: SERVER_BOOT_ID,
@@ -5378,6 +5419,7 @@ async function startServer() {
     );
     if (!contactEntry) {
       const peerAcc = !isGroupMsg ? accountByCode.get(peerCode) : undefined;
+      const liveBadge = !isGroupMsg ? resolveLiveContactBadge(peerCode) : undefined;
       contactEntry = {
         id: isGroupMsg
           ? `group-${peerCode.toLowerCase()}`
@@ -5393,6 +5435,8 @@ async function startServer() {
         members: isGroupMsg ? relayMsg.groupMembers : undefined,
         isPremium: isGroupMsg
           ? undefined
+          : liveBadge !== undefined
+          ? liveBadge
           : direction === 'incoming'
           ? Boolean(relayMsg.senderPremium || peerAcc?.isPremium)
           : Boolean(peerAcc?.isPremium),
@@ -5408,6 +5452,15 @@ async function startServer() {
       if (isGroupMsg) {
         if (relayMsg.groupName) contactEntry.name = relayMsg.groupName;
         if (relayMsg.groupMembers?.length) contactEntry.members = relayMsg.groupMembers;
+      } else {
+        const liveBadge = resolveLiveContactBadge(peerCode);
+        contactEntry.isPremium =
+          liveBadge !== undefined
+            ? liveBadge
+            : Boolean(
+                contactEntry.isPremium ||
+                  (direction === 'incoming' && relayMsg.senderPremium)
+              );
       }
     }
 
@@ -5503,7 +5556,7 @@ async function startServer() {
       senderCode: sender,
       senderName:
         typeof body.senderName === 'string' ? body.senderName.slice(0, 64) : 'Contact',
-      senderPremium: isCertificationActiveForCode(sender).isPremium,
+      senderPremium: resolveLiveContactBadge(sender) === true,
       recipientCode: recipient,
       text: body.text,
       createdAt: body.createdAt,
@@ -9756,8 +9809,21 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
     const live = activeChannelLives.get(channelId);
     if (!live) return;
     activeChannelLives.delete(channelId);
-    broadcastToLiveRoom(live, { type: 'live:ended', channelId });
-    broadcastToAllRegisteredSockets({ type: 'live:ended', channelId });
+    const endedAt = Date.now();
+    const durationSec = Math.max(1, Math.round((endedAt - live.startedAt) / 1000));
+    const endedPayload = {
+      type: 'live:ended',
+      channelId,
+      channelName: live.channelName,
+      title: live.title,
+      hostCode: live.hostCode,
+      hostName: live.hostName,
+      startedAt: live.startedAt,
+      endedAt,
+      durationSec,
+    };
+    broadcastToLiveRoom(live, endedPayload);
+    broadcastToAllRegisteredSockets(endedPayload);
   };
 
   app.post('/api/channels/subscriptions/sync', (req, res) => {
@@ -10258,6 +10324,29 @@ Current user context: Name = ${cleanUserName}, Code = ${cleanUserCode}, Premium 
               type: 'live:started',
               channelId,
               live: toPublicChannelLive(live),
+            });
+            return;
+          }
+          const storedChannel = channelsStore.get(channelId);
+          const isChannelOwner = Boolean(
+            storedChannel && storedChannel.ownerCode.toUpperCase() === registeredCode
+          );
+          const isChannelAdmin = Boolean(
+            channelAdminsStore.get(channelId)?.has(registeredCode)
+          );
+          const isKnownSubscriber = Boolean(
+            channelSubscriberCodesStore.get(channelId)?.has(registeredCode) ||
+              (storedChannel &&
+                Array.isArray(storedChannel.subscribers) &&
+                storedChannel.subscribers.some(
+                  (s) => typeof s === 'string' && s.trim().toUpperCase() === registeredCode
+                ))
+          );
+          if (!isChannelOwner && !isChannelAdmin && !isKnownSubscriber) {
+            safeWsSend(ws, {
+              type: 'live:error',
+              channelId,
+              error: 'Abonnez-vous à ce canal pour rejoindre le direct.',
             });
             return;
           }

@@ -12,6 +12,7 @@ import {
   Leaf,
   Link2,
   Loader2,
+  Lock,
   Megaphone,
   MessageSquareText,
   Plus,
@@ -55,6 +56,7 @@ import {
   ChannelLivePanel,
   type ChannelLiveSummary,
   type ChannelLiveWsEvent,
+  type EndedChannelLiveInfo,
 } from './ChannelLivePanel';
 
 interface ChannelsViewProps {
@@ -105,6 +107,18 @@ function formatFileSize(bytes?: number): string {
   if (!bytes || bytes <= 0) return '';
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+}
+
+function formatLiveDuration(totalSec: number): string {
+  const sec = Math.max(1, Math.round(totalSec));
+  if (sec < 60) return `${sec} s`;
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) {
+    return `${h} h ${String(m).padStart(2, '0')} min`;
+  }
+  return s > 0 ? `${m} min ${String(s).padStart(2, '0')} s` : `${m} min`;
 }
 
 function getInitials(name: string): string {
@@ -583,8 +597,29 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     });
   }, [channels, listTab, myUpper, searchQuery]);
 
+  const canAccessChannel = useCallback(
+    (ch: ChannelItem | null | undefined): boolean => {
+      if (!ch) return false;
+      if (isOwnerAccount) return true;
+      if (currentAuthUid && ch.ownerUid && ch.ownerUid === currentAuthUid) return true;
+      if (myUpper && ch.ownerCode.toUpperCase() === myUpper) return true;
+      if (
+        myUpper &&
+        Array.isArray(ch.adminCodes) &&
+        ch.adminCodes.some((c) => c.toUpperCase() === myUpper)
+      ) {
+        return true;
+      }
+      return Boolean(
+        myUpper && ch.subscribers.some((s) => s.toUpperCase() === myUpper)
+      );
+    },
+    [currentAuthUid, isOwnerAccount, myUpper]
+  );
+
   const displayedPosts = useMemo(() => {
     if (selectedChannel) {
+      if (!canAccessChannel(selectedChannel)) return [];
       return posts
         .filter((p) => p.channelId === selectedChannel.id)
         .sort((a, b) => b.createdAt - a.createdAt);
@@ -592,6 +627,8 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return [...posts]
       .filter((p) => {
+        const ch = channels.find((c) => c.id === p.channelId);
+        if (!canAccessChannel(ch)) return false;
         if (!q) return true;
         return (
           p.caption.toLowerCase().includes(q) ||
@@ -601,7 +638,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
         );
       })
       .sort((a, b) => b.createdAt - a.createdAt);
-  }, [posts, searchQuery, selectedChannel]);
+  }, [canAccessChannel, channels, posts, searchQuery, selectedChannel]);
 
   const openChannel = (channelId: string) => {
     setSelectedChannelId(channelId);
@@ -624,13 +661,19 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
     setShowComposer(false);
     setShowInvitePanel(false);
     setShowAdminsPanel(false);
-    setLiveSession({
-      mode: 'viewer',
-      channelId: pendingLiveChannelId,
-      channelName: targetName,
-    });
+    if (found && canAccessChannel(found)) {
+      setLiveSession({
+        mode: 'viewer',
+        channelId: pendingLiveChannelId,
+        channelName: targetName,
+      });
+    } else if (found) {
+      onNoticeRef.current?.(
+        `Abonnez-vous à « ${found.name} » pour rejoindre le direct.`
+      );
+    }
     onConsumeLiveChannel?.();
-  }, [activeLives, channels, onConsumeLiveChannel, pendingLiveChannelId]);
+  }, [activeLives, canAccessChannel, channels, onConsumeLiveChannel, pendingLiveChannelId]);
 
   // Auto-open channel when arriving from an invite link (?canal=handle or ?channel=id)
   useEffect(() => {
@@ -785,21 +828,31 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
             subscriberCount: Math.max(0, c.subscriberCount + res.subscriberCountDelta),
           };
         });
-        writeCache(next, posts);
+        const nextPosts = res.subscribed
+          ? posts
+          : posts.filter((p) => p.channelId !== channel.id);
+        if (!res.subscribed) {
+          setPosts(nextPosts);
+          setLiveSession((cur) => (cur?.channelId === channel.id ? null : cur));
+        }
+        writeCache(next, nextPosts);
         return next;
       });
-      onNotice?.(
-        res.subscribed
-          ? `Abonné à « ${channel.name} »`
-          : `Désabonné de « ${channel.name} »`
-      );
-      fetch(`/api/channels/${encodeURIComponent(channel.id)}/subscription`, {
+      await fetch(`/api/channels/${encodeURIComponent(channel.id)}/subscription`, {
         method: 'POST',
         headers: buildApiHeaders(true, syncKey),
         body: JSON.stringify({ code: myCode, subscribed: res.subscribed }),
       }).catch(() => {
         // non-fatal best effort sync
       });
+      if (res.subscribed) {
+        void fetchChannels(false);
+      }
+      onNotice?.(
+        res.subscribed
+          ? `Abonné à « ${channel.name} »`
+          : `Désabonné de « ${channel.name} »`
+      );
     } catch (err) {
       onNotice?.(
         formatFriendlyChannelError(err, 'Impossible de mettre à jour l’abonnement.')
@@ -1264,6 +1317,9 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
       myUpper &&
       selectedChannel.subscribers.some((s) => s.toUpperCase() === myUpper)
   );
+  const canViewSelectedChannel = selectedChannel
+    ? canAccessChannel(selectedChannel)
+    : true;
 
   return (
     <div className="flex flex-1 min-h-0 w-full max-w-full overflow-hidden bg-slate-50 dark:bg-slate-950">
@@ -1449,17 +1505,20 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       {ch.subscriberCount > 1 ? 's' : ''}
                     </p>
                   </div>
-                  {activeLives[ch.id] ? (
+                  {activeLives[ch.id] && (isMine || isAdmin || isSub || isOwnerAccount) ? (
                     <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
                       <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
                       <span>Direct</span>
                     </span>
+                  ) : isMine || isAdmin || isSub ? (
+                    <span className="shrink-0 rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:text-teal-300">
+                      {isMine ? 'Créateur' : isAdmin ? 'Admin' : 'Abonné'}
+                    </span>
                   ) : (
-                    (isMine || isAdmin || isSub) && (
-                      <span className="shrink-0 rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:text-teal-300">
-                        {isMine ? 'Créateur' : isAdmin ? 'Admin' : 'Abonné'}
-                      </span>
-                    )
+                    <Lock
+                      className="h-3.5 w-3.5 shrink-0 text-slate-400"
+                      aria-label="Contenu réservé aux abonnés"
+                    />
                   )}
                 </button>
               );
@@ -1511,8 +1570,15 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                     <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                       @{selectedChannel.handle} · {selectedChannel.subscriberCount}{' '}
                       abonné{selectedChannel.subscriberCount > 1 ? 's' : ''} ·{' '}
-                      {displayedPosts.length} vidéo
-                      {displayedPosts.length > 1 ? 's / posts' : ' / post'}
+                      {canViewSelectedChannel
+                        ? displayedPosts.length
+                        : selectedChannel.postCount}{' '}
+                      publication
+                      {(canViewSelectedChannel
+                        ? displayedPosts.length
+                        : selectedChannel.postCount) > 1
+                        ? 's'
+                        : ''}
                     </p>
                   </div>
                 </>
@@ -2005,6 +2071,52 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                   getIceServers={getIceServers}
                   sendLiveWs={sendLiveWs}
                   subscribeLiveEvents={subscribeLiveEvents}
+                  onHostLiveEnded={(info: EndedChannelLiveInfo) => {
+                    const targetChannel = channels.find((c) => c.id === info.channelId);
+                    if (!targetChannel || !myCode) return;
+                    const viewersPart =
+                      info.peakViewers > 0
+                        ? ` · ${info.peakViewers} spectateur${
+                            info.peakViewers > 1 ? 's' : ''
+                          }`
+                        : '';
+                    const recapCaption = [
+                      `🔴 Direct terminé · « ${info.title} »`,
+                      `Durée : ${formatLiveDuration(info.durationSec)}${viewersPart}`,
+                    ].join('\n');
+                    void createChannelPostInCloud({
+                      channel: targetChannel,
+                      authorCode: myCode,
+                      authorName: myName,
+                      caption: recapCaption,
+                      mediaKind: 'none',
+                      preferredUser: firebaseUser,
+                    })
+                      .then((createdPost) => {
+                        setPosts((prev) => {
+                          if (prev.some((p) => p.id === createdPost.id)) return prev;
+                          const next = [createdPost, ...prev];
+                          setChannels((prevCh) => {
+                            const nextCh = prevCh.map((c) =>
+                              c.id === targetChannel.id
+                                ? {
+                                    ...c,
+                                    postCount: c.postCount + 1,
+                                    lastPostAt: createdPost.createdAt,
+                                  }
+                                : c
+                            );
+                            writeCache(nextCh, next);
+                            return nextCh;
+                          });
+                          return next;
+                        });
+                        onNotice?.('Message de fin de direct publié dans le canal.');
+                      })
+                      .catch(() => {
+                        // non-fatal if offline or permission lost
+                      });
+                  }}
                   onClose={() => setLiveSession(null)}
                   onNotice={onNotice}
                 />
@@ -2013,6 +2125,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
             {/* Live Banner inside selected channel or feed when a channel is broadcasting */}
             {!liveSession &&
               selectedChannel &&
+              canViewSelectedChannel &&
               activeLives[selectedChannel.id] && (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-3.5 sm:px-4 py-3">
                   <div className="min-w-0 flex-1 space-y-0.5">
@@ -2060,54 +2173,62 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
 
             {!liveSession &&
               !selectedChannel &&
-              Object.values(activeLives).length > 0 && (
+              Object.values(activeLives).filter((live) => {
+                const ch = channels.find((c) => c.id === live.channelId);
+                return canAccessChannel(ch);
+              }).length > 0 && (
                 <div className="space-y-2">
-                  {Object.values(activeLives).map((live) => (
-                    <div
-                      key={live.channelId}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-3.5 sm:px-4 py-3"
-                    >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500 animate-pulse" />
-                          <span>EN DIRECT</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate max-w-[160px] sm:max-w-none">{live.channelName}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums font-medium">
-                            {live.viewerCount}/{live.maxViewers}
-                          </span>
-                        </div>
-                        <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          {live.title}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!isOnline}
-                        onClick={() => {
-                          openChannel(live.channelId);
-                          setLiveSession({
-                            mode:
-                              myUpper && live.hostCode.toUpperCase() === myUpper
-                                ? 'host'
-                                : 'viewer',
-                            channelId: live.channelId,
-                            channelName: live.channelName,
-                          });
-                        }}
-                        className="inline-flex min-h-[38px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 whitespace-nowrap"
+                  {Object.values(activeLives)
+                    .filter((live) => {
+                      const ch = channels.find((c) => c.id === live.channelId);
+                      return canAccessChannel(ch);
+                    })
+                    .map((live) => (
+                      <div
+                        key={live.channelId}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-3.5 sm:px-4 py-3"
                       >
-                        <Radio className="h-3.5 w-3.5" />
-                        <span>Regarder</span>
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500 animate-pulse" />
+                            <span>EN DIRECT</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate max-w-[160px] sm:max-w-none">{live.channelName}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums font-medium">
+                              {live.viewerCount}/{live.maxViewers}
+                            </span>
+                          </div>
+                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {live.title}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!isOnline}
+                          onClick={() => {
+                            openChannel(live.channelId);
+                            setLiveSession({
+                              mode:
+                                myUpper && live.hostCode.toUpperCase() === myUpper
+                                  ? 'host'
+                                  : 'viewer',
+                              channelId: live.channelId,
+                              channelName: live.channelName,
+                            });
+                          }}
+                          className="inline-flex min-h-[38px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Radio className="h-3.5 w-3.5" />
+                          <span>Regarder</span>
+                        </button>
+                      </div>
+                    ))}
                 </div>
               )}
 
             {/* Read-only notice for non-admin subscribers */}
-            {selectedChannel && !canManageSelectedChannel && (
+            {selectedChannel && canViewSelectedChannel && !canManageSelectedChannel && (
               <div className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400">
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
                 <span>Seuls le créateur et les admins peuvent publier dans ce canal.</span>
@@ -2285,22 +2406,57 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
               </form>
             )}
 
-            {/* Empty State */}
-            {displayedPosts.length === 0 ? (
+            {/* Subscriber-only Lock Gate OR Empty State */}
+            {selectedChannel && !canViewSelectedChannel ? (
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-10 text-center space-y-4">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300">
+                  <Lock className="h-6 w-6" />
+                </div>
+                <div className="space-y-1.5">
+                  <h4 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    Contenu réservé aux abonnés
+                  </h4>
+                  <p className="mx-auto max-w-sm text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                    Abonnez-vous au canal « {selectedChannel.name} » pour débloquer ses{' '}
+                    {selectedChannel.postCount} publication
+                    {selectedChannel.postCount > 1 ? 's' : ''}, ses vidéos et ses directs.
+                  </p>
+                  {activeLives[selectedChannel.id] && (
+                    <p className="inline-flex items-center gap-1.5 pt-1 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                      <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
+                      <span>Un direct est en cours en ce moment</span>
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={!isOnline}
+                  onClick={() => void handleToggleSubscribe(selectedChannel)}
+                  className="inline-flex min-h-[42px] w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50"
+                >
+                  <Users className="h-4 w-4" />
+                  <span>S’abonner pour débloquer</span>
+                </button>
+              </div>
+            ) : displayedPosts.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
                 <Film className="mx-auto h-9 w-9 text-teal-700 dark:text-teal-400" />
                 <div>
                   <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {selectedChannel
                       ? 'Aucune publication dans ce canal'
-                      : 'Aucune vidéo publiée pour le moment'}
+                      : channels.length > 0
+                        ? 'Abonnez-vous à un canal pour voir son contenu'
+                        : 'Aucune vidéo publiée pour le moment'}
                   </h4>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     {selectedChannel
                       ? canManageSelectedChannel
                         ? 'Publiez votre première vidéo (MP4, WebM, MOV) ou un lien YouTube / TikTok.'
                         : 'Les vidéos publiées par le créateur et les admins apparaîtront ici.'
-                      : 'Créez votre propre canal façon Telegram pour partager vos vidéos avec tout Ondes.'}
+                      : channels.length > 0
+                        ? 'Le contenu des canaux est réservé à leurs abonnés. Choisissez un canal à suivre dans « Explorer ».'
+                        : 'Créez votre propre canal façon Telegram pour partager vos vidéos avec tout Ondes.'}
                   </p>
                 </div>
                 {selectedChannel && canManageSelectedChannel ? (
@@ -2313,17 +2469,32 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                     <span>Publier une vidéo</span>
                   </button>
                 ) : !selectedChannel ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreateError('');
-                      setShowCreateModal(true);
-                    }}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-teal-700 px-4 text-xs font-medium text-white hover:bg-teal-800"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>Créer mon canal</span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {channels.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setListTab('explore');
+                          setMobileShowPane(false);
+                        }}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/50 px-4 text-xs font-medium text-teal-800 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/50"
+                      >
+                        <Megaphone className="h-4 w-4" />
+                        <span>Explorer les canaux</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreateError('');
+                        setShowCreateModal(true);
+                      }}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-teal-700 px-4 text-xs font-medium text-white hover:bg-teal-800"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>Créer mon canal</span>
+                    </button>
+                  </div>
                 ) : null}
               </div>
             ) : (
@@ -2543,12 +2714,37 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({
                       </a>
                     ) : null}
 
-                    {/* Caption with clickable links */}
-                    {post.caption && (
-                      <p className="whitespace-pre-wrap break-words px-4 pt-3 text-sm leading-relaxed text-slate-800 dark:text-slate-100">
-                        {renderTextWithLinks(post.caption)}
-                      </p>
-                    )}
+                    {/* Caption with clickable links (special clean card for ended live recap) */}
+                    {post.caption &&
+                      (post.mediaKind === 'none' &&
+                      post.caption.startsWith('🔴 Direct terminé') ? (
+                        <div className="mx-4 mt-1 flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/60 px-3.5 py-3">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400">
+                            <Radio className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            {(() => {
+                              const [headline, ...rest] = post.caption.split('\n');
+                              return (
+                                <>
+                                  <p className="break-words text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                    {headline.replace(/^🔴\s*/, '')}
+                                  </p>
+                                  {rest.length > 0 && (
+                                    <p className="break-words text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                                      {rest.join(' · ')}
+                                    </p>
+                                  )}
+                                </>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="whitespace-pre-wrap break-words px-4 pt-3 text-sm leading-relaxed text-slate-800 dark:text-slate-100">
+                          {renderTextWithLinks(post.caption)}
+                        </p>
+                      ))}
 
                     {/* Reactions & Share */}
                     <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">

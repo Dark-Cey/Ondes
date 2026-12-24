@@ -4161,6 +4161,7 @@ export default function App() {
                 contacts: syncData.contacts ?? [],
                 messages: syncData.messages ?? [],
                 statuses: syncData.statuses ?? [],
+                authoritativeContacts: true,
               });
               didMutateStore = true;
               if (

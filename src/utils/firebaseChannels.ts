@@ -278,6 +278,25 @@ export async function fetchUserSubscribedChannelIdsFromCloud(
   return merged;
 }
 
+function canReadChannelPosts(
+  ch: ChannelItem,
+  userUid: string,
+  myCode: string,
+  subIds: Set<string>
+): boolean {
+  const myUpper = myCode.trim().toUpperCase();
+  if (userUid && ch.ownerUid === userUid) return true;
+  if (myUpper && ch.ownerCode.toUpperCase() === myUpper) return true;
+  if (
+    myUpper &&
+    Array.isArray(ch.adminCodes) &&
+    ch.adminCodes.some((c) => c.toUpperCase() === myUpper)
+  ) {
+    return true;
+  }
+  return subIds.has(ch.id);
+}
+
 export async function fetchChannelsAndPostsFromCloud(
   myCode: string,
   preferredUser?: User | null
@@ -301,16 +320,7 @@ export async function fetchChannelsAndPostsFromCloud(
       where('isPublic', '==', true),
       limit(80)
     );
-    const postsQuery = query(
-      collection(db, POSTS_COL),
-      where('isPublic', '==', true),
-      limit(120)
-    );
-
-    const [chSnap, postsSnap] = await Promise.all([
-      getDocs(chQuery),
-      getDocs(postsQuery),
-    ]);
+    const chSnap = await getDocs(chQuery);
 
     const channels = chSnap.docs
       .map((d) => mapChannelDoc(d, user.uid, myCode, subIds))
@@ -321,9 +331,33 @@ export async function fetchChannelsAndPostsFromCloud(
       certifiedMap.set(ch.id, Boolean(ch.isCertified));
     }
 
-    const posts = postsSnap.docs
-      .map((d) => mapPostDoc(d, certifiedMap, myCode, localReactions))
-      .sort((a, b) => b.createdAt - a.createdAt);
+    const accessibleChannels = channels
+      .filter((ch) => canReadChannelPosts(ch, user.uid, myCode, subIds))
+      .slice(0, 30);
+
+    const postSnaps = await Promise.all(
+      accessibleChannels.map((ch) =>
+        getDocs(
+          query(
+            collection(db, POSTS_COL),
+            where('channelId', '==', ch.id),
+            limit(40)
+          )
+        )
+      )
+    );
+
+    const postById = new Map<string, ChannelPost>();
+    for (const snap of postSnaps) {
+      for (const d of snap.docs) {
+        const mapped = mapPostDoc(d, certifiedMap, myCode, localReactions);
+        postById.set(mapped.id, mapped);
+      }
+    }
+
+    const posts = Array.from(postById.values()).sort(
+      (a, b) => b.createdAt - a.createdAt
+    );
 
     writeLocalSubscribedChannelIds(subIds);
     return { channels, posts, subscribedIds: subIds, authUid: user.uid };
@@ -348,7 +382,9 @@ export function subscribeChannelsAndPostsInCloud(params: {
   onError?: (err: unknown) => void;
 }): () => void {
   let cancelled = false;
-  const unsubs: Array<() => void> = [];
+  let unsubChannels: (() => void) | null = null;
+  const postUnsubsByChannel = new Map<string, () => void>();
+  const postDocsByChannel = new Map<string, QueryDocumentSnapshot[]>();
 
   if (isFirestoreWritePaused()) {
     return () => {};
@@ -358,39 +394,88 @@ export function subscribeChannelsAndPostsInCloud(params: {
     const user = await ensureChannelAuthUser(params.preferredUser, params.myCode);
     if (!user || cancelled) return;
 
-    let subIds = await fetchUserSubscribedChannelIdsFromCloud(user);
+    const subIds = await fetchUserSubscribedChannelIdsFromCloud(user);
     if (cancelled) return;
+    writeLocalSubscribedChannelIds(subIds);
 
     let latestChannelDocs: QueryDocumentSnapshot[] = [];
-    let latestPostDocs: QueryDocumentSnapshot[] = [];
     let hasChannels = false;
-    let hasPosts = false;
 
     const emit = () => {
-      if (cancelled || (!hasChannels && !hasPosts)) return;
+      if (cancelled || !hasChannels) return;
       const localReactions = readLocalPostReactions();
-      // Always merge fresh local subscriptions in case user subscribed/unsubscribed in this tab
-      const currentLocalSubs = readLocalSubscribedChannelIds();
-      for (const id of currentLocalSubs) subIds.add(id);
+      // Always reflect fresh local subscribe/unsubscribe changes in this tab
+      const effectiveSubIds = readLocalSubscribedChannelIds();
 
       const channels = latestChannelDocs
-        .map((d) => mapChannelDoc(d, user.uid, params.myCode, subIds))
+        .map((d) => mapChannelDoc(d, user.uid, params.myCode, effectiveSubIds))
         .sort((a, b) => b.lastPostAt - a.lastPostAt);
 
       const certifiedMap = new Map<string, boolean>();
+      const accessibleIds = new Set<string>();
       for (const ch of channels) {
         certifiedMap.set(ch.id, Boolean(ch.isCertified));
+        if (
+          canReadChannelPosts(ch, user.uid, params.myCode, effectiveSubIds) &&
+          accessibleIds.size < 30
+        ) {
+          accessibleIds.add(ch.id);
+        }
       }
 
-      const posts = latestPostDocs
-        .map((d) => mapPostDoc(d, certifiedMap, params.myCode, localReactions))
-        .sort((a, b) => b.createdAt - a.createdAt);
+      // Detach listeners for channels the user no longer has access to
+      for (const [chId, unsub] of postUnsubsByChannel.entries()) {
+        if (!accessibleIds.has(chId)) {
+          try {
+            unsub();
+          } catch {
+            // ignore unsubscribe error
+          }
+          postUnsubsByChannel.delete(chId);
+          postDocsByChannel.delete(chId);
+        }
+      }
 
-      writeLocalSubscribedChannelIds(subIds);
+      // Attach listeners for newly accessible channels
+      for (const chId of accessibleIds) {
+        if (postUnsubsByChannel.has(chId)) continue;
+        const pQuery = query(
+          collection(db, POSTS_COL),
+          where('channelId', '==', chId),
+          limit(40)
+        );
+        const unsubPost = onSnapshot(
+          pQuery,
+          (snap) => {
+            postDocsByChannel.set(chId, snap.docs);
+            emit();
+          },
+          (err) => {
+            if (isQuotaExhaustedError(err)) markFirestoreQuotaExhausted();
+            params.onError?.(err);
+          }
+        );
+        postUnsubsByChannel.set(chId, unsubPost);
+      }
+
+      const postById = new Map<string, ChannelPost>();
+      for (const [chId, docs] of postDocsByChannel.entries()) {
+        if (!accessibleIds.has(chId)) continue;
+        for (const d of docs) {
+          const mapped = mapPostDoc(d, certifiedMap, params.myCode, localReactions);
+          postById.set(mapped.id, mapped);
+        }
+      }
+
+      const posts = Array.from(postById.values()).sort(
+        (a, b) => b.createdAt - a.createdAt
+      );
+
+      writeLocalSubscribedChannelIds(effectiveSubIds);
       params.onUpdate({
         channels,
         posts,
-        subscribedIds: new Set(subIds),
+        subscribedIds: new Set(effectiveSubIds),
         authUid: user.uid,
       });
     };
@@ -400,13 +485,8 @@ export function subscribeChannelsAndPostsInCloud(params: {
       where('isPublic', '==', true),
       limit(80)
     );
-    const postsQuery = query(
-      collection(db, POSTS_COL),
-      where('isPublic', '==', true),
-      limit(120)
-    );
 
-    const unsubChannels = onSnapshot(
+    unsubChannels = onSnapshot(
       chQuery,
       (snap) => {
         latestChannelDocs = snap.docs;
@@ -418,32 +498,26 @@ export function subscribeChannelsAndPostsInCloud(params: {
         params.onError?.(err);
       }
     );
-
-    const unsubPosts = onSnapshot(
-      postsQuery,
-      (snap) => {
-        latestPostDocs = snap.docs;
-        hasPosts = true;
-        emit();
-      },
-      (err) => {
-        if (isQuotaExhaustedError(err)) markFirestoreQuotaExhausted();
-        params.onError?.(err);
-      }
-    );
-
-    unsubs.push(unsubChannels, unsubPosts);
   })();
 
   return () => {
     cancelled = true;
-    for (const u of unsubs) {
+    if (unsubChannels) {
       try {
-        u();
+        unsubChannels();
       } catch {
         // ignore unsubscribe error
       }
     }
+    for (const unsub of postUnsubsByChannel.values()) {
+      try {
+        unsub();
+      } catch {
+        // ignore unsubscribe error
+      }
+    }
+    postUnsubsByChannel.clear();
+    postDocsByChannel.clear();
   };
 }
 

@@ -590,6 +590,7 @@ export async function mergeSyncedAccountState(data: {
   contacts: Contact[];
   messages: ChatMessage[];
   statuses: StatusItem[];
+  authoritativeContacts?: boolean;
 }): Promise<void> {
   const now = Date.now();
   const [localContacts, localMessages, localStatuses] = await Promise.all([
@@ -663,7 +664,9 @@ export async function mergeSyncedAccountState(data: {
         groupCode: remote.groupCode ?? existing.groupCode,
         createdByCode: remote.createdByCode ?? existing.createdByCode,
         members: mergedMembers,
-        isPremium: Boolean(remote.isPremium ?? existing.isPremium),
+        isPremium: data.authoritativeContacts
+          ? Boolean(remote.isPremium ?? existing.isPremium)
+          : Boolean(existing.isPremium || remote.isPremium),
         lastMessageAt: Math.max(existing.lastMessageAt, remote.lastMessageAt || 0),
       });
     }

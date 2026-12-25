@@ -92,6 +92,11 @@ import { AuthModal } from './components/AuthModal';
 import { ComposerToolsPopover } from './components/ComposerToolsPopover';
 import { EmojiPickerPopover } from './components/EmojiPickerPopover';
 import { LegacyMigrationBanner } from './components/LegacyMigrationBanner';
+import {
+  applyMigrationPayloadToProfile,
+  consumeAccountMigrationFromHash,
+  type AccountMigrationPayload,
+} from './utils/accountMigration';
 import type {
   AppThemeId,
   AttachmentType,
@@ -501,6 +506,8 @@ export default function App() {
     FriendInvitation[]
   >([]);
   const restoredInviteIdsRef = useRef<Set<string>>(new Set());
+  const [pendingAccountMigration, setPendingAccountMigration] =
+    useState<AccountMigrationPayload | null>(null);
   const [mobileView, setMobileView] = useState<'list' | 'thread'>('list');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -1534,6 +1541,40 @@ export default function App() {
     fetchRencontreInvitationsRef.current = fetchRencontreInvitations;
   }, [fetchRencontreInvitations]);
 
+  const applyMigratedAccount = useCallback(
+    async (baseProfile: UserProfile, payload: AccountMigrationPayload) => {
+      const nextProfile = applyMigrationPayloadToProfile(baseProfile, payload);
+      await saveProfile(nextProfile);
+      if (payload.contacts.length > 0) {
+        await mergeSyncedAccountState({
+          contacts: payload.contacts,
+          messages: [],
+          statuses: [],
+        });
+      }
+      try {
+        localStorage.removeItem(PENDING_USERNAME_CODE_KEY);
+      } catch {
+        // ignore storage restriction
+      }
+      setPendingUsernameSetupCode(null);
+      syncKeyRef.current = nextProfile.syncKey;
+      syncedAuthUidRef.current = nextProfile.authUid ?? null;
+      lastFullAccountSyncRef.current = 0;
+      setProfile(nextProfile);
+      setPendingAccountMigration(null);
+      await seedStarterGuideIfEmpty(nextProfile);
+      await reloadStore();
+      window.setTimeout(() => {
+        void syncPendingMessagesRef.current(true);
+      }, 150);
+      showNotice(
+        `Même compte conservé (${nextProfile.code}) · Bienvenue sur la nouvelle adresse d’Ondes !`
+      );
+    },
+    [reloadStore, showNotice]
+  );
+
   useEffect(() => {
     let cancelled = false;
     const safetyTimer = window.setTimeout(() => {
@@ -1544,7 +1585,19 @@ export default function App() {
 
     (async () => {
       try {
+        const incomingMigration = consumeAccountMigrationFromHash();
         const p = await getOrCreateProfile();
+        if (incomingMigration && !cancelled) {
+          const sameCode =
+            p.code.trim().toUpperCase() === incomingMigration.code;
+          const canAutoApply =
+            !p.authUid || sameCode || isPlaceholderOndesName(p.name);
+          if (canAutoApply) {
+            await applyMigratedAccount(p, incomingMigration);
+            return;
+          }
+          setPendingAccountMigration(incomingMigration);
+        }
         if (!cancelled) {
           setProfile((prev) => prev ?? p);
         }
@@ -1566,7 +1619,7 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(safetyTimer);
     };
-  }, [reloadStore]);
+  }, [applyMigratedAccount, reloadStore]);
 
   useEffect(() => {
     let settled = false;
@@ -9216,7 +9269,7 @@ export default function App() {
   if (!isAuthenticatedAccount) {
     return (
       <>
-        <LegacyMigrationBanner />
+        <LegacyMigrationBanner profile={profile} contacts={contacts} />
         <AuthModal
           fullPage
           isOnline={isOnline}
@@ -9242,7 +9295,7 @@ export default function App() {
   if (needsUsernameSetup) {
     return (
       <>
-        <LegacyMigrationBanner />
+        <LegacyMigrationBanner profile={profile} contacts={contacts} />
         <UsernameSetupGate
           profile={profile}
           contacts={contacts}
@@ -9256,7 +9309,42 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <LegacyMigrationBanner />
+      <LegacyMigrationBanner profile={profile} contacts={contacts} />
+      {pendingAccountMigration && (
+        <div
+          role="region"
+          aria-label="Confirmation de transfert de compte"
+          className="shrink-0 border-b border-teal-200 bg-teal-50 px-3 py-2.5 text-teal-950 dark:border-teal-800 dark:bg-teal-950/70 dark:text-teal-100 sm:px-5"
+        >
+          <div className="mx-auto flex max-w-4xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs sm:text-sm min-w-0">
+              Un autre compte Ondes a été ouvert depuis l’ancienne adresse :{' '}
+              <span className="font-semibold">
+                {pendingAccountMigration.name} ({pendingAccountMigration.code})
+              </span>
+              . Voulez-vous utiliser ce compte sur cet appareil ?
+            </p>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void applyMigratedAccount(profile, pendingAccountMigration);
+                }}
+                className="min-h-[34px] rounded-lg bg-teal-700 px-3 py-1 text-xs font-semibold text-white hover:bg-teal-800 transition-colors"
+              >
+                Utiliser ce compte
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingAccountMigration(null)}
+                className="min-h-[34px] rounded-lg border border-teal-300 bg-white px-3 py-1 text-xs font-semibold text-teal-900 hover:bg-teal-100 dark:border-teal-700 dark:bg-slate-900 dark:text-teal-200 dark:hover:bg-slate-800 transition-colors"
+              >
+                Garder {profile.code}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Top Bar Contract: 1-row, 3 zones */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-3 lg:gap-4 xl:gap-6 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-5 lg:px-6 z-20">
         <button

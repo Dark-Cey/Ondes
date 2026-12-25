@@ -115,6 +115,11 @@ export default defineConfig(() => {
         injectManifest: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: [
+            '**/assets/aistudio/**',
+            'assets/aistudio/**',
+            'favicon.ico',
+          ],
         },
         devOptions: {
           enabled: true,
@@ -129,6 +134,13 @@ export default defineConfig(() => {
             return;
           }
           const distDir = path.resolve(import.meta.dirname, 'dist');
+          const distAiStudioAttachments = path.resolve(
+            distDir,
+            'assets/aistudio'
+          );
+          if (fs.existsSync(distAiStudioAttachments)) {
+            fs.rmSync(distAiStudioAttachments, {recursive: true, force: true});
+          }
           const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {

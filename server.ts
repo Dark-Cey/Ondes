@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import compression from 'compression';
 import crypto from 'crypto';
 import dns from 'dns';
 import express from 'express';
@@ -2415,6 +2416,16 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (req, res) => {
+        if (req.headers['x-no-compression']) return false;
+        if (req.path.startsWith('/api/channels/media/')) return false;
+        return compression.filter(req, res);
+      },
+    })
+  );
 
   const configuredAllowedOrigins = new Set<string>();
   for (const candidate of [
